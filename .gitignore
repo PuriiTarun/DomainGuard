@@ -13,3 +13,30 @@ htmlcov/
 
 .vercel
 .env*
+
+# Local secrets and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+secrets.json
+*.secret
+.netrc
+.npmrc
+.pypirc
+.ssh/
+.aws/
+.envrc
+# Local tools and test output
+*.log
+*.sarif
+.coverage.*
+coverage-results.json
+pytest-results.xml
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

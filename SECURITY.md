@@ -15,3 +15,20 @@ Please contact the maintainer privately through the contact options on [GitHub](
 ## Security updates
 
 Keep runtime dependencies up to date and review current advisories before enabling scans. The documented verification commands run offline tests, security scans and separate dependency auditing. Passing tests do not guarantee that the application is free of vulnerabilities.
+
+## Automated verification
+
+GitHub Actions runs offline regression tests, branch coverage, packaging checks,
+Bandit, checksum-verified Gitleaks, Python and npm advisory checks, and workflow
+validation on pull requests, main-branch pushes and a weekly schedule. CodeQL
+analyzes Python and JavaScript separately. Dependabot proposes dependency updates;
+review changes and passing checks before merging. No CI job requires production
+credentials or permission to deploy. The scheduled checks do not exercise the
+live hosted quota or constitute a penetration test.
+
+## Hosted abuse prevention
+
+Keep the restricted Redis quota credential limited to its existing quota key.
+Do not grant broad key access to implement new rate limits. Verify any quota
+migration in a protected staging deployment with its own credentials and counters
+before production promotion. Preserve the global quotas and fail-closed behavior.
