@@ -8,13 +8,13 @@ from domain_guard.worker import main as worker_main
 
 @pytest.mark.parametrize("installed", ["2.9.0", "2.9.2rc1", "3.0.0", "2.9.2.dev1", "bad"])
 def test_runtime_rejects_unsupported_release(installed):
-    with patch("domain_guard.runtime.version", side_effect=lambda name: installed if name == "dnspython" else "2.8.0"):
+    with patch("domain_guard.runtime.version", side_effect=lambda name: installed if name == "dnspython" else "2.8.1"):
         with pytest.raises(RuntimeNotReady, match="dnspython"):
             require_runtime()
 
 @pytest.mark.parametrize("installed", ["2.9.2", "2.9.2.post1", "2.10.0"])
 def test_runtime_accepts_supported_stable_release(installed):
-    with patch("domain_guard.runtime.version", side_effect=lambda name: installed if name == "dnspython" else "2.8.0"):
+    with patch("domain_guard.runtime.version", side_effect=lambda name: installed if name == "dnspython" else "2.8.1"):
         assert runtime_issues() == []
         require_runtime()
 
@@ -25,6 +25,11 @@ def test_runtime_rejects_missing_and_old_dependency():
         return "2.7.0"
     with patch("domain_guard.runtime.version", side_effect=installed):
         assert len(runtime_issues()) == 2
+
+def test_runtime_rejects_urllib3_below_security_floor():
+    with patch("domain_guard.runtime.version", side_effect=lambda name: "2.9.2" if name == "dnspython" else "2.8.0"):
+        with pytest.raises(RuntimeNotReady, match="urllib3.*2\\.8\\.1"):
+            require_runtime()
 
 def test_real_scanner_refuses_old_dependencies(monkeypatch):
     monkeypatch.setenv("DOMAIN_GUARD_MODE", "local")

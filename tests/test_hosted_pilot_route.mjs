@@ -13,7 +13,7 @@ const probe = {domain:DOMAIN,schema_version:1,scope:"hosted-web-probe",status:"c
 }};
 
 function response() {
-    return {headers:{},code:0,body:null,setHeader(key,value){this.headers[key]=value;},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};
+    return {headers:{},code:0,body:null,setHeader(key,value){this.headers[key]=value;},status(code){this.code=code;return this;},json(body){this.body=body;return this;},end(){return this;}};
 }
 
 function request(domain=DOMAIN) {
@@ -78,7 +78,7 @@ test("other hostnames are denied before quota, DNS, and Sandbox",async()=>{
 
 test("malformed requests and untrusted routing headers fail before side effects",async()=>{
     const {handler,calls}=services();
-    const bad=[[{...request(),method:"GET"},405],[{...request(),body:{domain:"localhost"}},400],
+    const bad=[[{...request(),method:"PUT"},405],[{...request(),body:{domain:"localhost"}},400],
         [{...request(),body:{domain:DOMAIN,extra:true}},400],[{...request(),headers:{...request().headers,"content-length":"129"}},413],
         [{...request(),headers:{...request().headers,origin:"https://other.vercel.app"}},403],
         [{...request(),headers:{...request().headers,host:"other.vercel.app"}},403],
@@ -150,6 +150,27 @@ function productionRequest(domain=DOMAIN) {
     const req=request(domain);
     return {...req,headers:{...req.headers,host:DOMAIN,origin:"https://"+DOMAIN}};
 }
+
+test("hostname-free capability checks configuration without scan side effects",async()=>{
+    const {handler,calls}=services();
+    const get={method:"GET",headers:{host:HOST,"sec-fetch-site":"same-origin"}};
+    await withConfig({},async()=>{
+        const ready=await invoke(handler,get);
+        assert.equal(ready.code,204);
+        assert.equal(ready.body,null);
+        assert.equal(ready.headers["X-DomainGuard-Hosted"],"enabled");
+        assert.equal(ready.headers["Cache-Control"],"no-store");
+        assert.equal((await invoke(handler,{...get,headers:{...get.headers,"content-length":"5"}})).code,413);
+        assert.equal((await invoke(handler,{...get,headers:{...get.headers,origin:"https://other.example.com"}})).code,403);
+        assert.equal((await invoke(handler,{...get,headers:{...get.headers,"sec-fetch-site":"cross-site"}})).code,403);
+    });
+    const production={...get,headers:{...get.headers,host:DOMAIN}};
+    await withConfig({VERCEL_ENV:"production"},async()=>assert.equal((await invoke(handler,production)).code,404));
+    await withConfig({VERCEL_ENV:"production",DOMAIN_GUARD_PUBLIC:"1"},async()=>assert.equal((await invoke(handler,production)).code,204));
+    await withConfig({UPSTASH_REDIS_REST_URL:undefined},async()=>assert.equal((await invoke(handler,get)).code,503));
+    await withConfig({DOMAIN_GUARD_PILOT_ALLOWLIST:undefined},async()=>assert.equal((await invoke(handler,get)).code,503));
+    assert.deepEqual(calls,{files:0,quota:0,dns:0,sandbox:0,stop:0});
+});
 
 test("production public endpoint remains disabled without explicit opt-in",async()=>{
     const {handler,calls}=services();

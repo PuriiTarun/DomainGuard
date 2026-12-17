@@ -6,7 +6,20 @@ def get(headers, name):
     result = check_headers(collect_headers(HTTPHeaderDict(headers)))
     return next(item for item in result["findings"] if item["name"] == name)
 
-@pytest.mark.parametrize("value,status", [("max-age=31536000; includeSubDomains", "pass"), ("max-age=0", "warning"), ("max-age=invalid", "warning"), ("max-age=1; max-age=2", "warning"), ("", "warning")])
+@pytest.mark.parametrize("value,status", [
+    ("max-age=31536000; includeSubDomains", "pass"),
+    ('max-age="31536000"; includeSubDomains', "pass"),
+    ('extension="value;with delimiter"; max-age="31536000"', "pass"),
+    (r'max-age="\1"', "pass"),
+    ("max-age=0", "warning"),
+    ('max-age="0"', "warning"),
+    ('max-age="31536000', "warning"),
+    ('max-age="1"extra', "warning"),
+    ("max-age=invalid", "warning"),
+    ("max-age=1; max-age=2", "warning"),
+    ("max-age; max-age=2", "warning"),
+    ("", "warning"),
+])
 def test_hsts(value, status):
     assert get({"Strict-Transport-Security": value}, "Strict-Transport-Security")["status"] == status
 

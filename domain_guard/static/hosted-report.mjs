@@ -27,9 +27,27 @@ export function mergeHosted(dns, probe) {
 }
 
 export async function requestHosted(domain, signal, request = fetch) {
+    const transport = {
+        mode: "same-origin", credentials: "same-origin", cache: "no-store",
+        redirect: "error", referrerPolicy: "no-referrer"
+    };
+    const capabilitySignal = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+    let capability;
+    try {
+        capability = await request("/api/hosted-pilot", {...transport, method: "GET", signal: capabilitySignal});
+    } catch {
+        signal.throwIfAborted();
+        throw new Error("Hosted website checks unavailable");
+    }
+    signal.throwIfAborted();
+    if(capability.status !== 204 || capability.headers.get("X-DomainGuard-Hosted") !== "enabled") {
+        if(capability.body) await capability.body.cancel().catch(() => {});
+        throw new Error("Hosted website checks unavailable");
+    }
     const response = await request("/api/hosted-pilot", {
+        ...transport,
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({domain}),
-        credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(40000)])
+        signal: AbortSignal.any([signal, AbortSignal.timeout(40000)])
     });
     if(!response.ok) throw new Error("Hosted website checks unavailable");
     if(!response.body) throw new Error("Empty hosted probe response");

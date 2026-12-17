@@ -142,6 +142,7 @@ test("protected preview merges its allowed-domain hosted probe with DNS observat
     globalThis.fetch = async (url, options) => {
         requests.push(url);
         if(url === "/api/hosted-pilot") {
+            if(options.method === "GET") return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
             assert.deepEqual(JSON.parse(options.body), {domain});
             return new Response(JSON.stringify({domain, scope: "hosted-web-probe", schema_version: 1, status: "complete", addresses: ["1.1.1.1"], records: {}, checks: {https: {status: "pass", status_code: 200}, tls: {status: "pass", days_remaining: 40}, headers: {status: "info"}, redirects: {status: "info"}}}));
         }
@@ -153,8 +154,8 @@ test("protected preview merges its allowed-domain hosted probe with DNS observat
         await ready;
         get("domain").value = domain;
         await get("scan-form").handlers.submit({preventDefault() {}});
-        assert.equal(requests.length, 11);
-        assert.equal(requests.at(-1), "/api/hosted-pilot");
+        assert.equal(requests.length, 12);
+        assert.deepEqual(requests.slice(-2), ["/api/hosted-pilot", "/api/hosted-pilot"]);
         assert.equal(get("result-kind").textContent, "DNS and website observations");
         assert.equal(get("summary-grid").children[2].children[1].textContent, "15");
         assert.match(get("scan-status").textContent, /DNS and website observations ready/);
@@ -166,8 +167,12 @@ test("denied hosted pilot keeps DNS-only result and skipped website checks", asy
     const originalFetch = globalThis.fetch;
     const domain = "domainguard-check.vercel.app";
     globalThis.location = {protocol: "https:", hostname: "preview-456.vercel.app"};
-    globalThis.fetch = async url => {
-        if(url === "/api/hosted-pilot") return new Response("", {status: 503});
+    const hostedMethods = [];
+    globalThis.fetch = async (url, options) => {
+        if(url === "/api/hosted-pilot") {
+            hostedMethods.push(options.method);
+            return new Response("", {status: 503});
+        }
         const target = new URL(url);
         return new Response(JSON.stringify({Status: 0, TC: false, Question: [{name: target.searchParams.get("name") + ".", type: Number(target.searchParams.get("type"))}]}));
     };
@@ -176,6 +181,7 @@ test("denied hosted pilot keeps DNS-only result and skipped website checks", asy
         await ready;
         get("domain").value = domain;
         await get("scan-form").handlers.submit({preventDefault() {}});
+        assert.deepEqual(hostedMethods, ["GET"]);
         assert.equal(get("result-kind").textContent, "Live DNS and email observations");
         assert.match(get("result-subtitle").textContent, /were not assessed/);
         assert.match(get("scan-status").textContent, /Website checks were unavailable or not attempted/);
@@ -213,6 +219,7 @@ test("public website combines another domain with hosted worker observations", a
     globalThis.fetch=async (url,options) => {
         requests.push(url);
         if(url==="/api/hosted-pilot") {
+            if(options.method === "GET") return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
             assert.deepEqual(JSON.parse(options.body),{domain});
             return new Response(JSON.stringify({domain,scope:"hosted-web-probe",schema_version:1,status:"complete",addresses:["1.1.1.1"],records:{},checks:{https:{status:"pass",status_code:200},tls:{status:"pass",days_remaining:30},headers:{status:"info"},redirects:{status:"info"}}}));
         }
@@ -225,7 +232,7 @@ test("public website combines another domain with hosted worker observations", a
         await ready;
         get("domain").value=domain;
         await get("scan-form").handlers.submit({preventDefault() {}});
-        assert.equal(requests.length,11);
+        assert.equal(requests.length,12);
         assert.equal(get("result-kind").textContent,"DNS and website observations");
         assert.match(get("scan-status").textContent,/DNS and website observations ready/);
         assert.equal(get("scan-button").disabled,false);

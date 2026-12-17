@@ -9,6 +9,8 @@ const domain = "domainguard-check.vercel.app";
 const dns = {domain, scope: "dns-email", status: "complete", records: {A: {status: "found", values: ["1.1.1.1"]}}, checks: {https: {status: "skipped"}, tls: {status: "skipped"}, headers: {status: "skipped"}, redirects: {status: "skipped"}}, spf: {status: "missing"}};
 const probe = {domain, schema_version: 1, scope: "hosted-web-probe", status: "complete", addresses: ["1.1.1.1"], checks: {https: {status: "pass", status_code: 200}, tls: {status: "pass", expires: "2027-01-01", days_remaining: 40}, headers: {status: "warning", findings: [{name: "X-Content-Type-Options", status: "warning", message: "Missing"}]}, redirects: {status: "info"}}, records: {}};
 
+const readyResponse = () => new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
+
 test("public site accepts valid hosted domains while preview remains pilot-only", () => {
     assert.equal(canRequestHosted(domain, {protocol: "https:", hostname: "preview-123.vercel.app"}), true);
     assert.equal(canRequestHosted(domain, {protocol: "https:", hostname: domain}), true);
@@ -41,25 +43,56 @@ test("invalid, mismatched and incomplete probe responses fail closed", () => {
     assert.equal(mergeHosted({...dns, domain: another}, {...probe, domain: another}).domain, another);
 });
 
+test("a disabled hosted capability never receives a domain", async () => {
+    for(const unavailable of [
+        () => new Response("", {status: 404}),
+        () => new Response(null, {status: 204}),
+        () => new Response("unrecognized readiness response"),
+        () => { throw new DOMException("Capability timed out", "TimeoutError"); },
+        () => { throw new Error("Capability unavailable"); }
+    ]) {
+        const observed = [];
+        await assert.rejects(requestHosted(domain, new AbortController().signal, async (url, options) => {
+            observed.push({url, options});
+            return unavailable();
+        }), /unavailable/i);
+        assert.equal(observed.length, 1);
+        assert.equal(observed[0].url, "/api/hosted-pilot");
+        assert.equal(observed[0].options.method, "GET");
+        assert.equal(observed[0].options.body, undefined);
+        assert.equal(observed[0].options.cache, "no-store");
+    }
+});
+
 test("hosted request is bounded and denied responses stay unavailable", async () => {
     const controller = new AbortController();
     const observed = [];
     const result = await requestHosted(domain, controller.signal, async (url, options) => {
         observed.push({url, options});
-        return new Response(JSON.stringify(probe));
+        return options.method === "GET" ? readyResponse() : new Response(JSON.stringify(probe));
     });
     assert.equal(result.scope, "hosted-web-probe");
-    assert.equal(observed[0].url, "/api/hosted-pilot");
-    assert.deepEqual(JSON.parse(observed[0].options.body), {domain});
-    await assert.rejects(requestHosted(domain, controller.signal, async () => new Response("", {status: 503})), /unavailable/);
-    await assert.rejects(requestHosted(domain, controller.signal, async () => new Response("x".repeat(16385))), /too large/);
+    assert.deepEqual(observed.map(({url, options}) => [url, options.method]), [
+        ["/api/hosted-pilot", "GET"], ["/api/hosted-pilot", "POST"]
+    ]);
+    assert.equal(observed[0].options.body, undefined);
+    assert.deepEqual(JSON.parse(observed[1].options.body), {domain});
+    await assert.rejects(requestHosted(domain, controller.signal, async (_, options) =>
+        options.method === "GET" ? readyResponse() : new Response("", {status: 503})), /unavailable/);
+    await assert.rejects(requestHosted(domain, controller.signal, async (_, options) =>
+        options.method === "GET" ? readyResponse() : new Response("x".repeat(16385))), /too large/);
 });
 
 test("abort signal cancels pending hosted request", async () => {
     const controller = new AbortController();
-    const pending = requestHosted(domain, controller.signal, async (_, options) => new Promise((resolve, reject) => {
-        options.signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), {once: true});
-    }));
+    const methods = [];
+    const pending = requestHosted(domain, controller.signal, async (_, options) => {
+        methods.push(options.method);
+        return new Promise((resolve, reject) => {
+            options.signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), {once: true});
+        });
+    });
     controller.abort();
     await assert.rejects(pending, {name: "AbortError"});
+    assert.deepEqual(methods, ["GET"]);
 });

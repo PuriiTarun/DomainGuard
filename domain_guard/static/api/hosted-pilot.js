@@ -1,5 +1,5 @@
 import { runPilot, GatewayError, canonicalDomain } from "../hosted-backend/gateway.mjs";
-import { createQuota } from "../hosted-backend/quota.mjs";
+import { createQuota, quotaEndpoint } from "../hosted-backend/quota.mjs";
 import { lookupApproved } from "../hosted-backend/resolve.mjs";
 import { EMBEDDED_WORKERS } from "../hosted-backend/embedded-workers.mjs";
 
@@ -20,39 +20,51 @@ export function createHandler({loadFiles,quota=createQuota,lookup=lookupApproved
         const publicMode = process.env.VERCEL_ENV === "production" && process.env.DOMAIN_GUARD_PUBLIC === "1";
         const previewMode = process.env.VERCEL_ENV === "preview" && process.env.DOMAIN_GUARD_PILOT === "1";
         if(!publicMode && !previewMode) return res.status(404).json({error:"Pilot disabled"});
-        if(req.method !== "POST") {
-            res.setHeader("Allow","POST");
-            return res.status(405).json({error:"Use POST"});
+        if(req.method !== "GET" && req.method !== "POST") {
+            res.setHeader("Allow","GET, POST");
+            return res.status(405).json({error:"Use GET or POST"});
         }
         // Preview Authentication applies only to preview; headers are not authentication.
         // Public mode is untrusted and relies on restricted quotas and sandbox isolation.
         const host = previewMode ? process.env.VERCEL_URL : PUBLIC_HOST;
         const headers = req.headers ?? {};
+        const origin = "https://" + host;
         if(typeof host !== "string" || (previewMode && (!PREVIEW_HOST.test(host) || host === PILOT_DOMAIN)) ||
-           headers.host !== host || headers.origin !== "https://" + host ||
-           headers["sec-fetch-site"] !== "same-origin" ||
-           headers["content-type"] !== "application/json") {
+           headers.host !== host || headers["sec-fetch-site"] !== "same-origin" ||
+           (req.method === "POST" ? headers.origin !== origin || headers["content-type"] !== "application/json" :
+                headers.origin !== undefined && headers.origin !== origin)) {
             return res.status(403).json({error:"Preview origin required"});
         }
-        if(headers["transfer-encoding"] || !/^[0-9]{1,3}$/.test(headers["content-length"] ?? "") || Number(headers["content-length"]) > 128) {
+        let domain;
+        if(req.method === "POST") {
+            if(headers["transfer-encoding"] || !/^[0-9]{1,3}$/.test(headers["content-length"] ?? "") || Number(headers["content-length"]) > 128) {
+                return res.status(413).json({error:"Invalid request size"});
+            }
+            domain = req.body?.domain;
+            if(!req.body || typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length !== 1 || !canonicalDomain(domain)) {
+                return res.status(400).json({error:"Enter a valid public hostname"});
+            }
+        } else if(headers["transfer-encoding"] || (headers["content-length"] !== undefined && headers["content-length"] !== "0")) {
             return res.status(413).json({error:"Invalid request size"});
-        }
-        const domain = req.body?.domain;
-        if(!req.body || typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length !== 1 || !canonicalDomain(domain)) {
-            return res.status(400).json({error:"Enter a valid public hostname"});
         }
         const allowed = process.env.DOMAIN_GUARD_PILOT_ALLOWLIST;
         if(previewMode && allowed !== PILOT_DOMAIN) return res.status(503).json({error:"Pilot authorization unavailable"});
-        if(previewMode && domain !== PILOT_DOMAIN) return res.status(403).json({error:"Pilot domain not authorized"});
+        if(req.method === "POST" && previewMode && domain !== PILOT_DOMAIN) return res.status(403).json({error:"Pilot domain not authorized"});
         // Never use the integration's unrestricted shared Redis credential.
-        if(process.env.DOMAIN_GUARD_QUOTA_ACL_VERIFIED !== "1" || !process.env.DOMAIN_GUARD_QUOTA_TOKEN || process.env.DOMAIN_GUARD_QUOTA_TOKEN === process.env.UPSTASH_REDIS_REST_TOKEN) {
+        const quotaUrl = process.env.UPSTASH_REDIS_REST_URL;
+        const quotaToken = process.env.DOMAIN_GUARD_QUOTA_TOKEN;
+        if(process.env.DOMAIN_GUARD_QUOTA_ACL_VERIFIED !== "1" || quotaToken === process.env.UPSTASH_REDIS_REST_TOKEN || !quotaEndpoint(quotaUrl,quotaToken)) {
             return res.status(503).json({error:"Restricted quota credential required"});
+        }
+        if(req.method === "GET") {
+            res.setHeader("X-DomainGuard-Hosted","enabled");
+            return res.status(204).end();
         }
         let phase = "worker-files";
         try {
             const workerFiles = await files();
             phase = "quota-setup";
-            const reserve = quota({url:process.env.UPSTASH_REDIS_REST_URL,token:process.env.DOMAIN_GUARD_QUOTA_TOKEN});
+            const reserve = quota({url:quotaUrl,token:quotaToken});
             phase = "admission";
             const result = await runPilot(domain,{
                 authorize:async candidate=>publicMode || (allowed === PILOT_DOMAIN && candidate === PILOT_DOMAIN),

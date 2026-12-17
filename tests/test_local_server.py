@@ -1,6 +1,10 @@
 import http.client
 import json
+import os
+from pathlib import Path
+import shutil
 import socket
+import subprocess
 import threading
 import time
 import pytest
@@ -33,7 +37,7 @@ def test_real_loopback_api_and_assets(server):
     assert status == 200 and b"DomainGuard" in body
     assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
     assert headers["Connection"] == "close"
-    for path in ("/styles.css", "/app.mjs", "/render.mjs", "/demo.mjs", "/input.mjs", "/report.mjs", "/advice.mjs"):
+    for path in ("/styles.css", "/app.mjs", "/render.mjs", "/demo.mjs", "/input.mjs", "/report.mjs", "/advice.mjs", "/hosted-report.mjs"):
         assert request(server, "GET", path)[0] == 200
     assert request(server, "GET", "/AGENTS.md")[0] == 404
     status, _, body = request(server, "POST", "/api/scans", b'{"domain":"example.com"}', {"Content-Type": "application/json"})
@@ -44,6 +48,38 @@ def test_real_loopback_api_and_assets(server):
     assert request(server, "GET", path)[0] == 404
     status, _, body = request(server, "GET", path, headers={"Authorization": "Bearer " + start["access_token"]})
     assert status == 200 and json.loads(body)["result"] == {"domain": "example.com"}
+
+def test_real_browser_loads_local_report(monkeypatch):
+    browser = os.environ.get("DOMAIN_GUARD_TEST_BROWSER")
+    if(browser is None):
+        browser = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("msedge")
+    if(browser is None):
+        pytest.skip("Set DOMAIN_GUARD_TEST_BROWSER to a Chrome or Edge executable")
+    finish = threading.Event()
+
+    def scanner(domain):
+        if(domain == "cancel-example.com"):
+            finish.wait(30)
+        return {"domain": domain, "status": "complete", "records": {}, "checks": {}}
+
+    monkeypatch.setenv("DOMAIN_GUARD_MODE", "local")
+    with make_server(port=0, scanner=scanner, live=True) as browser_server:
+        thread = threading.Thread(target=browser_server.serve_forever)
+        thread.start()
+        try:
+            driver = Path(__file__).with_name("browser") / "loopback.mjs"
+            subprocess.run(
+                ["node", str(driver), browser, f"http://127.0.0.1:{browser_server.server_port}/"],
+                check=True, timeout=40
+            )
+            jobs = browser_server.RequestHandlerClass.jobs
+            with jobs.lock:
+                assert any(job["domain"] == "cancel-example.com" and job["status"] == "cancelled"
+                           for job in jobs.jobs.values())
+        finally:
+            finish.set()
+            browser_server.shutdown()
+            thread.join(timeout=2)
 
 def test_rebinding_and_cross_origin_rejected(server):
     assert request(server, "GET", "/api/health", headers={"Host": "attacker.example"})[0] == 403

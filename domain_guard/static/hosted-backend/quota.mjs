@@ -27,14 +27,18 @@ export function utcWindows(now) {
     return [Date.UTC(y,m,d),Date.UTC(y,m,d+1),Date.UTC(y,m,1),Date.UTC(y,m+1,1)].map(x=>String(x/1000));
 }
 
-export function createQuota({url,token,fetcher=fetch,clock=Date.now}={}) {
-    let endpoint;
+export function quotaEndpoint(url,token) {
+    if(typeof token !== "string" || token.length < 16 || token.length > 2048 || !/^[\x21-\x7e]+$/.test(token)) return null;
     try {
         const u = new URL(url);
-        if(u.protocol !== "https:" || !/^[a-z0-9-]+\.upstash\.io$/.test(u.hostname) || u.username || u.password || u.port || u.pathname !== "/" || u.search || u.hash) return async()=>false;
-        endpoint=u.origin;
-    } catch { return async()=>false; }
-    if(typeof token !== "string" || token.length < 16 || token.length > 2048 || !/^[\x21-\x7e]+$/.test(token)) return async()=>false;
+        if(u.protocol !== "https:" || !/^[a-z0-9-]+\.upstash\.io$/.test(u.hostname) || u.username || u.password || u.port || u.pathname !== "/" || u.search || u.hash) return null;
+        return u.origin;
+    } catch { return null; }
+}
+
+export function createQuota({url,token,fetcher=fetch,clock=Date.now}={}) {
+    const endpoint = quotaEndpoint(url,token);
+    if(!endpoint) return async()=>false;
     return async function reserve() {
         try {
             const response = await fetcher(endpoint,{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(["EVAL",RESERVE,"1",KEY,...utcWindows(clock())]),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(3000)});

@@ -36,7 +36,7 @@ Run from the repository root:
 python scripts/check_security.py --offline-only
 ```
 
-This compiles Python, runs pytest with branch coverage, checks JavaScript syntax and runs the Node.js test suite. Python tests block external socket connections and DNS lookups in-process, allowing controlled loopback integration tests. TLS integration tests use an ephemeral test CA and controlled loopback endpoint.
+This compiles Python, runs pytest with branch coverage, checks JavaScript syntax and runs the Node.js test suite. Python tests block external socket connections and DNS lookups in-process, allowing controlled loopback integration tests. TLS integration tests use an ephemeral test CA and controlled loopback endpoint. For the real-browser loopback test, use Node.js 24 and an existing Chrome, Chromium or Edge executable. Set `DOMAIN_GUARD_TEST_BROWSER` to the executable's path if it is not on PATH. The test uses a temporary browser profile, loopback and a synthetic scanner.
 
 For the additional runtime dependency, Bandit, Gitleaks and Git whitespace checks:
 
@@ -44,7 +44,7 @@ For the additional runtime dependency, Bandit, Gitleaks and Git whitespace check
 python scripts/check_security.py
 ```
 
-Missing required tools cause verification to fail. When current advisory access is available, run the separate network-dependent audit:
+Missing required tools cause verification to fail. Secret checks use fully redacted Gitleaks output for committed history, staged changes and a temporary copy of tracked and non-ignored worktree source. Ignored workspace dotenv and Vercel files are excluded from the worktree copy. The tracked-file check separately rejects local credential and build-environment paths in the Git index. When current advisory access is available, run the separate network-dependent audit:
 
 ```sh
 python scripts/check_security.py --dependency-audit

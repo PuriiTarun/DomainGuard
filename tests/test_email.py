@@ -8,11 +8,18 @@ from domain_guard.assessment import scan_domain
 def observations(kind, value):
     return email_observations(kind, {"status": "found", "values": [value]})
 
-@pytest.mark.parametrize("value,status", [("v=spf1 +all", "warning"), ("v=spf1 all", "warning"), ("v=spf1 -all", "info"), ("v=spf1 ~all", "info"), ("v=spf1 ?all", "info"), ("v=spf1 redirect=other.com", "info")])
+@pytest.mark.parametrize("value,status", [
+    ("v=spf1 +all", "warning"), ("v=spf1 all", "warning"), ("v=spf1 -all", "info"),
+    ("v=spf1 ~all", "info"), ("v=spf1 ?all", "info"), ("v=spf1 redirect=other.com", "info"),
+    ("v=spf1 +all -all", "warning"), ("v=spf1 -all +all", "info"),
+])
 def test_spf_observations_are_not_full_validation(value, status):
     item = observations("spf", value)[0]
     assert item["status"] == status
     assert "evaluated" in item["message"]
+
+def test_duplicate_spf_records_are_not_interpreted():
+    assert email_observations("spf", {"status": "multiple", "values": ["v=spf1 +all", "v=spf1 -all"]}) == []
 
 @pytest.mark.parametrize("policy", ["none", "reject", "quarantine"])
 def test_dmarc_policy_observed_not_verified(policy):
