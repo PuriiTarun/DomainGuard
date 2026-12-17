@@ -14,23 +14,23 @@ Production always supports browser-side DNS and email observations. A separate, 
 
 ## Deployment gates
 
-**Production:** `VERCEL_ENV=production` and `DOMAIN_GUARD_PUBLIC=1` are both required. The production host must be `domainguard-check.vercel.app`, with matching Host and Origin and same-origin Fetch Metadata. Browser-controlled headers are request-shape checks, not authentication. Production access is public; server-enforced quota plus Sandbox isolation bound admitted work. A dedicated restricted `DOMAIN_GUARD_QUOTA_TOKEN` and `DOMAIN_GUARD_QUOTA_ACL_VERIFIED=1` are required in Production. The scanner never uses the unrestricted shared Upstash token. This public mode must not be activated until its production credential and monitoring are ready.
+**Production:** Public website scanning stays disabled. Future activation requires separate approval, the existing production flag and exact host, restricted quota credentials, plus independently verified direct Vercel ingress and a dedicated server-only HMAC key. See [quota migration and identity requirements](../domain_guard/hosted-sdk/quota.md). Do not configure those production activation prerequisites during local validation.
 
 **Protected Preview:** `VERCEL_ENV=preview`, `DOMAIN_GUARD_PILOT=1` and `DOMAIN_GUARD_PILOT_ALLOWLIST=domainguard-check.vercel.app` are required. Vercel Preview Authentication is the caller boundary; the same quota credential and ACL verification gates apply. Only the pilot hostname is accepted. Use a branch-restricted Preview Secret for the restricted token.
 
-The credential may access only `domainguard:scan-quota:v1` and Redis `TIME`, `GET`, `SET` and `EVAL` as verified by the ACL test. Preserve all other Redis keys and the existing integrations. Production and Preview use the same counter only if supplied with credentials for the same restricted quota user.
+The credential may access only `domainguard:scan-quota:v1` and Redis `TIME`, `GET`, `SET` and `EVAL` as verified by the ACL test. Preserve all other Redis keys and the existing integrations. Every enabled deployment must use the same Redis database and quota key with a credential restricted to that key. Keep any deployment disabled until its access to the shared counter is verified.
 
 ## Release and rollback
 
 1. Run Python tests, JavaScript tests, packaging parity, Bandit, dependency audits, Gitleaks, and `git diff --check`.
 2. Confirm Production has the restricted quota secret and ACL verification flag without modifying the unrestricted job-radar integration. Keep `DOMAIN_GUARD_PUBLIC` absent for the first Production staging deployment.
-3. Deploy a staged production build **without assigning the production hostname**, validate the disabled endpoint and authentication/routing, then activate `DOMAIN_GUARD_PUBLIC=1` in a new staged production build and test the exact deployment before promoting it. Environment variable updates do not retroactively change old deployment snapshots.
+3. Obtain separate staging authorization before provisioning or making live requests. Keep public production activation off. Verify the exact staging deployment and approved ingress, access and quota controls before any separately authorized release. Environment variable updates do not retroactively change old deployment snapshots.
 4. Verify an authorized public-domain scan, an unauthorized/special-use hostname rejection, a quota-exhaustion response, DNS-only fallback, browser report/export and successful Sandbox cleanup; inspect function runtime errors and quotas.
 5. Promote only the accepted staged Production deployment. Monitor errors, resource usage and quota. If compromised or abused, remove the activation flag, deploy an updated disabled Production build, and restore/rollback production traffic. Retire older enabled deployment URLs as needed. Do not rely on deleting an environment variable to disable already-built deployments.
 6. Keep Preview protected. Do not promote a Preview deployment directly as evidence for the Production build.
 
 ## Privacy and permissions
 
-Only assess domains you own, administer or have permission to check. The external destination sees a limited HTTPS HEAD request from the Vercel Sandbox, the hostname via SNI and HTTP Host, and the scan's timing and user agent. Google Public DNS sees browser queries. Vercel and Upstash process scanner requests and aggregate quota counts. DomainGuard does not request passwords or intentionally persist per-domain scan history, but platform infrastructure may retain access metadata. Read the published Privacy notice and Terms.
+Only assess domains you own, administer or have permission to check. The external destination sees a limited HTTPS HEAD request from the Vercel Sandbox, the hostname via SNI and HTTP Host, and the scan's timing and user agent. Google Public DNS sees browser queries. The quota store holds aggregate and pseudonymous network counters rather than raw IPs or per-domain scan history. Platform infrastructure may retain access metadata. Read the published Privacy notice and Terms.
 
 The existing production DNS-only experience remains available even when the hosted website feature is disabled or the shared quota is exhausted.

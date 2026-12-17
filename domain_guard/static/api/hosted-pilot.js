@@ -1,5 +1,6 @@
 import { runPilot, GatewayError, canonicalDomain } from "../hosted-backend/gateway.mjs";
-import { createQuota, quotaEndpoint } from "../hosted-backend/quota.mjs";
+import { createQuota, quotaEndpoint, utcWindows } from "../hosted-backend/quota.mjs";
+import { publicQuotaIdentity } from "../hosted-backend/public-identity.mjs";
 import { lookupApproved } from "../hosted-backend/resolve.mjs";
 import { EMBEDDED_WORKERS } from "../hosted-backend/embedded-workers.mjs";
 
@@ -56,6 +57,9 @@ export function createHandler({loadFiles,quota=createQuota,lookup=lookupApproved
         if(process.env.DOMAIN_GUARD_QUOTA_ACL_VERIFIED !== "1" || quotaToken === process.env.UPSTASH_REDIS_REST_TOKEN || !quotaEndpoint(quotaUrl,quotaToken)) {
             return res.status(503).json({error:"Restricted quota credential required"});
         }
+        const now = Date.now();
+        const identity = publicMode ? publicQuotaIdentity(headers, process.env, utcWindows(now)[2]) : undefined;
+        if(publicMode && !identity) return res.status(503).json({error:"Public admission unavailable"});
         if(req.method === "GET") {
             res.setHeader("X-DomainGuard-Hosted","enabled");
             return res.status(204).end();
@@ -64,7 +68,7 @@ export function createHandler({loadFiles,quota=createQuota,lookup=lookupApproved
         try {
             const workerFiles = await files();
             phase = "quota-setup";
-            const reserve = quota({url:quotaUrl,token:quotaToken});
+            const reserve = quota({url:quotaUrl,token:quotaToken,identity,clock:()=>now});
             phase = "admission";
             const result = await runPilot(domain,{
                 authorize:async candidate=>publicMode || (allowed === PILOT_DOMAIN && candidate === PILOT_DOMAIN),
@@ -99,10 +103,8 @@ export function createHandler({loadFiles,quota=createQuota,lookup=lookupApproved
             return res.status(200).json(result);
         } catch(error) {
             const status=error instanceof GatewayError?error.status:503;
-            // Log only fixed stage labels and sanitized error types; never credentials or request data.
-            const errorName = error instanceof Error && /^[a-zA-Z]{1,40}$/.test(error.name) ? error.name : "Unknown";
-            const errorCode = typeof error?.code === "string" && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : "none";
-            console.error("DOMAIN_GUARD_PILOT_FAILURE", JSON.stringify({status,phase,errorName,errorCode}));
+            // Log only fixed stage labels and application-owned HTTP statuses.
+            console.error("DOMAIN_GUARD_PILOT_FAILURE", JSON.stringify({status,phase}));
             return res.status(status).json({error:"Pilot scan unavailable or declined"});
         }
     };

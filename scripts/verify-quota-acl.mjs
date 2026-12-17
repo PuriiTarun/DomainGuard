@@ -1,24 +1,43 @@
 import { pathToFileURL } from "node:url";
+import { MAX_STATE_BYTES } from "../domain_guard/hosted-sdk/quota.mjs";
 
 const KEY = "domainguard:scan-quota:v1";
 const OTHER = "domainguard:acl-probe:unrelated";
 const READ = "return redis.call('GET', KEYS[1])";
-const STATE = /^v1:\d+:\d+:\d+:\d+:\d+$/;
+const STATE = /^(?:v1:(?:\d+:){4}\d+|v2:(?:\d+:){7}[01]:(?:-|[0-9a-f]{32}):(?:[0-9a-f]{32},\d,\d{1,2};)*)$/;
 
 async function command(url, token, args, request) {
     const response = await request(url, {
         method: "POST", headers: {Authorization: `Bearer ${token}`, "Content-Type": "application/json"},
         body: JSON.stringify(args), redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000)
     });
-    const body = await response.text();
-    if(body.length > 2048) throw new Error("Oversized provider reply");
+    if(!response.body) throw new Error("Invalid provider reply");
+    const reader = response.body.getReader();
+    const chunks = [];
+    let size = 0;
+    try {
+        while(true) {
+            const {done,value} = await reader.read();
+            if(done) break;
+            size += value.byteLength;
+            if(size > MAX_STATE_BYTES + 128) {
+                await reader.cancel();
+                throw new Error("Oversized provider reply");
+            }
+            chunks.push(Buffer.from(value));
+        }
+    } finally {
+        reader.releaseLock();
+    }
     let data;
-    try { data = JSON.parse(body); } catch { throw new Error("Invalid provider reply"); }
+    try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new Error("Invalid provider reply"); }
     return {status: response.status, data};
 }
 
 function permitted(reply) {
-    return reply.status === 200 && reply.data && Object.keys(reply.data).length === 1 && STATE.test(reply.data.result);
+    const state = reply.data?.result;
+    return reply.status === 200 && typeof state === "string" && state.length <= MAX_STATE_BYTES &&
+        Object.keys(reply.data).length === 1 && STATE.test(state);
 }
 
 function denied(reply) {

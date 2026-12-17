@@ -23,6 +23,7 @@ function request(domain=DOMAIN) {
 
 async function withConfig(overrides,run) {
     const config={VERCEL_ENV:"preview",VERCEL_URL:HOST,DOMAIN_GUARD_PILOT:"1",DOMAIN_GUARD_PUBLIC:undefined,DOMAIN_GUARD_PILOT_ALLOWLIST:DOMAIN,
+        VERCEL:"1",DOMAIN_GUARD_INGRESS_VERIFIED:"1",DOMAIN_GUARD_QUOTA_HMAC_KEY:"ab".repeat(32),
         DOMAIN_GUARD_QUOTA_ACL_VERIFIED:"1",DOMAIN_GUARD_QUOTA_TOKEN:"restricted-test-token",UPSTASH_REDIS_REST_TOKEN:"different-standard-token",UPSTASH_REDIS_REST_URL:"https://test.upstash.io",...overrides};
     const prior=Object.fromEntries(Object.keys(config).map(key=>[key,process.env[key]]));
     try {
@@ -148,7 +149,7 @@ test("bundled worker runs without runtime filesystem lookup",async()=>{
 
 function productionRequest(domain=DOMAIN) {
     const req=request(domain);
-    return {...req,headers:{...req.headers,host:DOMAIN,origin:"https://"+DOMAIN}};
+    return {...req,headers:{...req.headers,host:DOMAIN,origin:"https://"+DOMAIN,"x-vercel-forwarded-for":"192.0.2.1"}};
 }
 
 test("hostname-free capability checks configuration without scan side effects",async()=>{
@@ -164,7 +165,7 @@ test("hostname-free capability checks configuration without scan side effects",a
         assert.equal((await invoke(handler,{...get,headers:{...get.headers,origin:"https://other.example.com"}})).code,403);
         assert.equal((await invoke(handler,{...get,headers:{...get.headers,"sec-fetch-site":"cross-site"}})).code,403);
     });
-    const production={...get,headers:{...get.headers,host:DOMAIN}};
+    const production={...get,headers:{...get.headers,host:DOMAIN,"x-vercel-forwarded-for":"192.0.2.1"}};
     await withConfig({VERCEL_ENV:"production"},async()=>assert.equal((await invoke(handler,production)).code,404));
     await withConfig({VERCEL_ENV:"production",DOMAIN_GUARD_PUBLIC:"1"},async()=>assert.equal((await invoke(handler,production)).code,204));
     await withConfig({UPSTASH_REDIS_REST_URL:undefined},async()=>assert.equal((await invoke(handler,get)).code,503));
@@ -214,4 +215,18 @@ test("public production refuses scanning when global quota is exhausted",async()
         assert.equal((await invoke(handler,productionRequest())).code,429);
     });
     assert.equal(calls.dns+calls.sandbox,0);
+});
+
+test("unverified ingress or caller-supplied fallback never reaches quota or workers",async()=>{
+    const {handler,calls}=services();
+    await withConfig({VERCEL_ENV:"production",DOMAIN_GUARD_PUBLIC:"1",DOMAIN_GUARD_INGRESS_VERIFIED:undefined},async()=>{
+        assert.equal((await invoke(handler,productionRequest())).code,503);
+    });
+    await withConfig({VERCEL_ENV:"production",DOMAIN_GUARD_PUBLIC:"1"},async()=>{
+        const req=productionRequest();
+        delete req.headers["x-vercel-forwarded-for"];
+        req.headers["x-forwarded-for"]="192.0.2.1";
+        assert.equal((await invoke(handler,req)).code,503);
+    });
+    assert.deepEqual(calls,{files:0,quota:0,dns:0,sandbox:0,stop:0});
 });
