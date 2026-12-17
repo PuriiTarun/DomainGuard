@@ -56,7 +56,7 @@ This checks installed packages, declared development requirements and dependency
 
 The assessment engine checks both IPv4 and IPv6 DNS answers before connecting. It rejects prohibited or uncertain destinations, pins connections to an approved address and verifies the requested TLS hostname.
 
-The local server binds only to IPv4 loopback, requires its exact host and rejects unauthorized browser origins. The local queue bounds concurrent work, result access uses private credentials, and jobs expire after 15 minutes. The scan subprocess supports cancellation and has a wall-clock deadline and bounded output pipe.
+The local server binds only to IPv4 loopback, requires its exact host and rejects unauthorized browser origins. The local queue bounds concurrent work, result access uses private credentials, and jobs expire 15 minutes after submission. Terminal results use separate storage capped at 75 entries and 2 MiB of encoded report payload. The oldest stored terminal entries are removed first under pressure, and their tokens then receive the same 404 as any missing scan. The scan subprocess supports cancellation and has a wall-clock deadline and bounded output pipe.
 
 Local HTTP connections have an absolute deadline and total request-size budget. On Linux, workers additionally limit address space, CPU time, open file descriptors and core dumps. Other platforms retain wall-clock and output limits; process resource limits are not claimed there.
 

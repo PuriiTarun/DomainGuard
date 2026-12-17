@@ -75,7 +75,7 @@ def test_real_browser_loads_local_report(monkeypatch):
             jobs = browser_server.RequestHandlerClass.jobs
             with jobs.lock:
                 assert any(job["domain"] == "cancel-example.com" and job["status"] == "cancelled"
-                           for job in jobs.jobs.values())
+                           for job in jobs.retained.values())
         finally:
             finish.set()
             browser_server.shutdown()
