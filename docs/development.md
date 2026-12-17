@@ -36,7 +36,7 @@ Run from the repository root:
 python scripts/check_security.py --offline-only
 ```
 
-This compiles Python, runs pytest with branch coverage, checks JavaScript syntax and runs the Node.js test suite. Python tests block external socket connections and DNS lookups in-process, allowing controlled loopback integration tests. TLS integration tests use an ephemeral test CA and controlled loopback endpoint.
+This compiles Python, runs pytest with branch coverage, checks JavaScript syntax and runs the Node.js test suite. Python tests block external socket connections and DNS lookups in-process, allowing controlled loopback integration tests. TLS integration tests use an ephemeral test CA and controlled loopback endpoint. For the real-browser loopback test, use Node.js 24 and an existing Chrome, Chromium or Edge executable. Set `DOMAIN_GUARD_TEST_BROWSER` to the executable's path if it is not on PATH. The test uses a temporary browser profile, loopback and a synthetic scanner.
 
 For the additional runtime dependency, Bandit, Gitleaks and Git whitespace checks:
 
@@ -44,7 +44,7 @@ For the additional runtime dependency, Bandit, Gitleaks and Git whitespace check
 python scripts/check_security.py
 ```
 
-Missing required tools cause verification to fail. When current advisory access is available, run the separate network-dependent audit:
+Missing required tools cause verification to fail. Secret checks use fully redacted Gitleaks output for committed history, staged changes and a temporary copy of tracked and non-ignored worktree source. Ignored workspace dotenv and Vercel files are excluded from the worktree copy. The tracked-file check separately rejects local credential and build-environment paths in the Git index. When current advisory access is available, run the separate network-dependent audit:
 
 ```sh
 python scripts/check_security.py --dependency-audit
@@ -56,7 +56,7 @@ This checks installed packages, declared development requirements and dependency
 
 The assessment engine checks both IPv4 and IPv6 DNS answers before connecting. It rejects prohibited or uncertain destinations, pins connections to an approved address and verifies the requested TLS hostname.
 
-The local server binds only to IPv4 loopback, requires its exact host and rejects unauthorized browser origins. The local queue bounds concurrent work, result access uses private credentials, and jobs expire after 15 minutes. The scan subprocess supports cancellation and has a wall-clock deadline and bounded output pipe.
+The local server binds only to IPv4 loopback, requires its exact host and rejects unauthorized browser origins. The local queue bounds concurrent work, result access uses private credentials, and jobs expire 15 minutes after submission. Terminal results use separate storage capped at 75 entries and 2 MiB of encoded report payload. The oldest stored terminal entries are removed first under pressure, and their tokens then receive the same 404 as any missing scan. The scan subprocess supports cancellation and has a wall-clock deadline and bounded output pipe.
 
 Local HTTP connections have an absolute deadline and total request-size budget. On Linux, workers additionally limit address space, CPU time, open file descriptors and core dumps. Other platforms retain wall-clock and output limits; process resource limits are not claimed there.
 

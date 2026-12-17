@@ -104,7 +104,12 @@ function emailRecord(record, kind) {
         return kind === "spf" ? /^v=spf1(?:\s|$)/.test(text) : text.split(";", 1)[0].trim() === VERSIONS[kind];
     });
     const result = {status: values.length > 1 ? "multiple" : values.length ? "found" : "missing", values};
-    if(kind === "spf" && values.length === 1 && values[0].trim().split(/\s+/).slice(1).some(term => /^(?:\+)?all$/i.test(term))) result.findings = [{name: "All mechanism", status: "warning", message: "Permissive all mechanism published; full SPF syntax was not evaluated"}];
+    if(kind === "spf" && values.length === 1) {
+        const firstAll = values[0].trim().split(/\s+/).slice(1).find(term => /^[+?~-]?all$/i.test(term));
+        if(firstAll && /^(?:\+)?all$/i.test(firstAll)) {
+            result.findings = [{name: "All mechanism", status: "warning", message: "The first all mechanism is permissive; full SPF syntax was not evaluated"}];
+        }
+    }
     if(kind === "dmarc" && values.length === 1) {
         const policies = values[0].toLowerCase().split(";").map(tag => tag.trim()).filter(tag => /^p\s*=/.test(tag));
         if(policies.length !== 1 || !/^p\s*=\s*(none|quarantine|reject)$/.test(policies[0])) result.findings = [{name: "Published policy", status: "warning", message: "Missing, repeated or unrecognized p tag; effective policy not determined"}];

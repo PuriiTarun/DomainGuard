@@ -75,7 +75,7 @@ A scan makes at most ten application-level DNS lookups (resolver wire retries ma
 
 ## Privacy and deployment
 
-Local results expire after 15 minutes. Read the [privacy notice](../domain_guard/static/privacy.html), [terms of use](../domain_guard/static/terms.html) and [security policy](../SECURITY.md) for details.
+Local results remain available for up to 15 minutes after submission. When the local result cache reaches its count or size limit, the oldest stored results may expire earlier. Read the [privacy notice](../domain_guard/static/privacy.html), [terms of use](../domain_guard/static/terms.html) and [security policy](../SECURITY.md) for details.
 
 The `domain_guard/static/` directory supports the [public hosted mode](hosted.md): browser-based DNS/email observations and, when the production feature gate and shared quota allow, a limited HTTPS/TLS/header/redirect probe through an isolated Vercel Sandbox. Root and `domain_guard/static/` build layouts are kept compatible.
 

@@ -2,7 +2,7 @@
 export const explanations = Object.freeze({
     A: "The IPv4 addresses your domain points to.", AAAA: "The IPv6 addresses your domain points to. IPv6 is optional for many sites.",
     MX: "Where incoming email for this domain is delivered.", NS: "The servers responsible for your domain's DNS settings.",
-    TXT: "Text records used by services to publish settings and verify ownership.", CAA: "An optional record that limits which certificate authorities may issue certificates.",
+    TXT: "Text records used by services to publish settings and verify ownership.", CAA: "CAA records can specify certificate issuance rules or reporting preferences.",
     SOA: "Administrative information about the DNS zone.", address: "Checks whether resolved destinations are public addresses permitted by this tool.",
     https: "Checks whether this domain answers over an encrypted connection. It does not test every page.",
     tls: "Checks whether the certificate is trusted, matches the domain and is within its validity period.",

@@ -39,6 +39,18 @@ test("untrusted DNS values are assigned as text, never parsed as HTML", () => {
     assert.ok(created.some(node => node.tag === "li" && node.textContent === payload));
     assert.ok(!created.some(node => node.tag === "img"));
     assert.equal(nodes.get("results").hidden, false);
+    for(const values of [['0 iodef "mailto:reports@example.com"'], ['0 issue "example.com"'], ['0 unknown "value"']]) {
+        created.length = 0;
+        renderReport({domain: "example.com", status: "complete", records: {CAA: {status: "found", values}}});
+        const outcome = created.find(node => node.className === "finding-outcome");
+        assert.match(outcome.textContent, /CAA records were found/);
+        assert.doesNotMatch(outcome.textContent, /restrictions are published/);
+        assert.ok(created.some(node => node.tag === "li" && node.textContent === values[0]));
+    }
+    created.length = 0;
+    renderReport({domain: "example.com", status: "complete", records: {CAA: {status: "missing", values: []}}});
+    assert.equal(created.find(node => node.className === "finding-outcome").textContent,
+        "Not published. This setting is optional in many configurations.");
     delete globalThis.document;
 });
 

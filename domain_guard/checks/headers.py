@@ -2,6 +2,11 @@ import re
 
 MAX_HEADER_BYTES = 4096
 MAX_HEADER_VALUES = 8
+HSTS_TOKEN = r"[!#$%&'*+\-.^_\x60|~0-9A-Za-z]+"
+HSTS_QUOTED = r'"(?:[\t !\x23-\x5b\x5d-\xff]|\\[\t\x20-\x7e])*"'
+HSTS_DIRECTIVE = re.compile(
+    rf"(?:[ \t]*({HSTS_TOKEN})(?:[ \t]*=[ \t]*({HSTS_TOKEN}|{HSTS_QUOTED}))?[ \t]*|[ \t]*)(?:;|\Z)"
+)
 HEADER_NAMES = ("Strict-Transport-Security", "Content-Security-Policy", "Content-Security-Policy-Report-Only", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy", "X-Frame-Options")
 
 def collect_headers(headers):
@@ -17,10 +22,22 @@ def collect_headers(headers):
 def assess_hsts(values):
     if(len(values) != 1):
         return "warning", "Missing or repeated HSTS header"
-    directives = [part.strip() for part in values[0].split(";")]
-    ages = [part.split("=", 1)[1].strip() for part in directives if "=" in part and part.split("=", 1)[0].strip().lower() == "max-age"]
-    if(len(ages) != 1 or not re.fullmatch(r"[0-9]{1,16}", ages[0]) or int(ages[0]) == 0):
-        return "warning", "HSTS max-age is missing, invalid, repeated or zero"
+    invalid = "HSTS max-age is missing, invalid, repeated or zero"
+    field = values[0]
+    age = None
+    offset = 0
+    while(offset < len(field)):
+        directive = HSTS_DIRECTIVE.match(field, offset)
+        if(directive is None):
+            return "warning", invalid
+        name, value = directive.groups()
+        offset = directive.end()
+        if(name is not None and name.lower() == "max-age"):
+            if(age is not None or value is None):
+                return "warning", invalid
+            age = re.sub(r"\\(.)", r"\1", value[1:-1]) if value.startswith('"') else value
+    if(age is None or not re.fullmatch(r"[0-9]{1,16}", age) or int(age) == 0):
+        return "warning", invalid
     return "pass", "Positive HSTS max-age observed"
 
 def assess_one(name, values, headers):

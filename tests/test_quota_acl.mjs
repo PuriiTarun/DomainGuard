@@ -25,3 +25,14 @@ test("ACL verification fails closed for unrestricted tokens and false denial evi
     const request=async (_,options)=>new Response(JSON.stringify({result:options.body.includes("acl-probe")?null:state}));
     await assert.rejects(verifyQuotaAcl({url,token,request}),/verification failed/);
 });
+
+test("ACL verification accepts migrated quota state larger than the legacy reply cap", async()=>{
+    const rows=Array.from({length:64},(_,index)=>`${index.toString(16).padStart(32,"0")},0,1;`).join("");
+    const migrated=`v2:1795737600:1:1793491200:65:1795737635:0:64:0:${"a".repeat(32)}:${rows}`;
+    const fixture=value=>async (_,options)=>new Response(JSON.stringify(options.body.includes("acl-probe")?
+        {error:"NOPERM No permissions to access a key"}:{result:value}));
+    assert.ok(migrated.length>2048);
+    assert.equal((await verifyQuotaAcl({url,token,request:fixture(migrated)})).luaReadDenied,true);
+    await assert.rejects(verifyQuotaAcl({url,token,request:fixture(migrated+"0".repeat(8192))}),/Oversized provider reply/);
+    await assert.rejects(verifyQuotaAcl({url,token,request:fixture(migrated+"invalid")}),/verification failed/);
+});

@@ -70,3 +70,21 @@ test("published email policy warnings appear in the needs-review classification"
     assert.equal(view.groups[0].items[0].label, "Found");
     assert.equal(view.groups[0].items[0].kind, "warning");
 });
+
+test("the first SPF all mechanism decides the scoped permissive warning", async () => {
+    for(const [values, expectedStatus, expectedWarning] of [
+        [["v=spf1 -all +all"], "found", false],
+        [["v=spf1 +all -all"], "found", true],
+        [["v=spf1 redirect=other.com"], "found", false],
+        [["v=spf1 +all", "v=spf1 -all"], "multiple", false]
+    ]) {
+        const report = await scanPublicDns("example.com", new AbortController().signal, async url => {
+            const params = new URL(url).searchParams;
+            const name = params.get("name"), type = Number(params.get("type"));
+            const records = name === "example.com" && type === 16 ? values.map(value => record(name, type, value)) : [];
+            return new Response(JSON.stringify(answer(name, type, records)));
+        });
+        assert.equal(report.spf.status, expectedStatus);
+        assert.equal(report.spf.findings?.some(item => item.status === "warning") ?? false, expectedWarning);
+    }
+});

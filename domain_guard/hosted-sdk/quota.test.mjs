@@ -12,7 +12,7 @@ test("quota issues one atomic POST, accepts exactly numeric success",async()=>{
     let count=0;
     const reserve=createQuota({...config,fetcher:async(url,opts)=>{
         count++;assert.equal(url,config.url);assert.equal(opts.method,"POST");assert.equal(opts.redirect,"error");assert.equal(opts.headers.Authorization,"Bearer "+config.token);
-        const body=JSON.parse(opts.body);assert.deepEqual(body,["EVAL",RESERVE,"1","domainguard:scan-quota:v1",...utcWindows(config.clock())]);
+        const body=JSON.parse(opts.body);assert.deepEqual(body,["EVAL",RESERVE,"1","domainguard:scan-quota:v1",...utcWindows(config.clock()),"preview","-","-"]);
         return new Response('{"result":1}',{status:200});
     }});
     assert.equal(await reserve(),true);assert.equal(count,1);

@@ -1,9 +1,11 @@
 import argparse
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,18 +25,49 @@ def executable(name, args):
         return 1
     return run(name, [name, *args])
 
-def tracked_local_secrets():
-    result = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=False)
+def git_paths(*args):
+    result = subprocess.run(["git", "ls-files", "-z", *args], cwd=ROOT, capture_output=True, check=False)
     if(result.returncode):
-        print("Tracked local secrets: Git inventory unavailable", flush=True)
+        print("Secret scanning: Git inventory unavailable", flush=True)
+        return None
+    return sorted({os.fsdecode(name) for name in result.stdout.split(b"\0") if name})
+
+def local_artifact(path):
+    parts = (part.casefold() for part in path.parts)
+    return any(part.startswith(".env") or part in (".vercel", ".venv", "node_modules") for part in parts)
+
+def tracked_local_secrets():
+    names = git_paths("--cached")
+    if(names is None):
         return 1
-    names = [name.decode("utf-8", "replace") for name in result.stdout.split(b"\0") if name]
-    exposed = [name for name in names if any(part.startswith(".env") or part in (".vercel", ".venv", "node_modules") for part in Path(name).parts)]
+    exposed = [name for name in names if local_artifact(Path(name))]
     if(exposed):
         print("Tracked local secrets or installed dependencies: " + ", ".join(exposed), flush=True)
         return 1
     print("Tracked local secrets: none", flush=True)
     return 0
+
+def gitleaks(mode, *args):
+    return executable("gitleaks", [mode, "--redact=100", "--no-banner", "--config", str(ROOT / ".gitleaks.toml"), *args])
+
+def worktree_secret_scan():
+    # Scan tracked and non-ignored files without giving the scanner the full workspace.
+    names = git_paths("--cached", "--others", "--exclude-standard")
+    if(names is None):
+        return 1
+    with TemporaryDirectory(prefix="domainguard-source-") as directory:
+        snapshot = Path(directory)
+        for name in names:
+            relative = Path(name)
+            if(relative.is_absolute() or ".." in relative.parts or local_artifact(relative)):
+                continue
+            source = ROOT / relative
+            if(source.resolve() != source or not source.is_file()):
+                continue
+            destination = snapshot / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+        return gitleaks("dir", str(snapshot))
 
 def main():
     parser = argparse.ArgumentParser(description="Run DomainGuard verification")
@@ -63,8 +96,9 @@ def main():
         status |= run("Runtime dependencies", [sys.executable, "-c", "from domain_guard.runtime import require_runtime; require_runtime()"])
         status |= module("bandit", ["-q", "-r", "domain_guard", "main.py", "scripts", "-ll"])
         status |= tracked_local_secrets()
-        status |= executable("gitleaks", ["git", "--redact", "--no-banner", "."])
-        status |= executable("gitleaks", ["dir", "--redact", "--no-banner", "."])
+        status |= gitleaks("git", ".")
+        status |= gitleaks("git", "--staged", ".")
+        status |= worktree_secret_scan()
         status |= executable("git", ["-c", "core.whitespace=cr-at-eol", "diff", "--check"])
         status |= executable("git", ["-c", "core.whitespace=cr-at-eol", "diff", "--cached", "--check"])
     raise SystemExit(1 if status else 0)

@@ -37,7 +37,7 @@ async function loadMode() {
             publicDns = (await import("./public-dns.mjs")).scanPublicDns;
             liveEnabled = true;
             mode.textContent = location.hostname === "domainguard-check.vercel.app" ? "Live DNS and limited website checks" : "Live DNS and email checks";
-            document.getElementById("intro").textContent = location.hostname === "domainguard-check.vercel.app" ? "Check public DNS and email authentication records, plus HTTPS, TLS and security headers when scan capacity permits." : "Check public DNS and email settings; the protected pilot checks only DomainGuard's own hostname.";
+            document.getElementById("intro").textContent = location.hostname === "domainguard-check.vercel.app" ? "Check public DNS and email authentication records, plus HTTPS, TLS and security headers when hosted website checks are enabled and capacity permits." : "Check public DNS and email settings; the protected pilot checks only DomainGuard's own hostname.";
             document.getElementById("resolver-notice").hidden = false;
             submit.disabled = false;
             buttonState("idle", "Check DNS ↗");

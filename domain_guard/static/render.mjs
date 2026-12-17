@@ -3,7 +3,7 @@ import { actionSteps } from "./action-plan.mjs";
 
 // Result data is untrusted. Render every value as a text node.
 
-const recordNames = {A: "IPv4 addresses (A)", AAAA: "IPv6 addresses (AAAA)", MX: "Mail servers (MX)", NS: "Name servers (NS)", TXT: "Text records (TXT)", CAA: "Certificate issuers (CAA)", SOA: "DNS zone information (SOA)"};
+const recordNames = {A: "IPv4 addresses (A)", AAAA: "IPv6 addresses (AAAA)", MX: "Mail servers (MX)", NS: "Name servers (NS)", TXT: "Text records (TXT)", CAA: "Certification Authority Authorization (CAA)", SOA: "DNS zone information (SOA)"};
 const names = {address: "Public addresses", https: "HTTPS", tls: "TLS certificate", headers: "Security headers", redirects: "Redirects", output: "Output budget", spf: "SPF", dmarc: "DMARC", mta_sts: "MTA-STS", tlsrpt: "SMTP TLS reporting"};
 const states = {
     pass: ["Verified", "ok"], fail: ["Failed", "problem"], info: ["Observed", "unknown"], ok: ["Verified", "ok"], found: ["Found", "ok"], success: ["Verified", "ok"],
@@ -90,7 +90,7 @@ function plainOutcome(item) {
         if(item.key === "MX") return "Mail server records are published. Delivery was not tested.";
         if(item.key === "NS") return "Name servers are published for this domain.";
         if(item.key === "TXT") return "Text settings are published by one or more services.";
-        if(item.key === "CAA") return "Certificate authority restrictions are published.";
+        if(item.key === "CAA") return "CAA records were found. Effective issuance policy was not assessed.";
         if(item.key === "SOA") return "DNS zone information was returned.";
         return "A matching record was found.";
     }

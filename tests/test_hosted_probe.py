@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from domain_guard.hosted_probe import MAX_HEADERS, parse_response, read_headers, screened_ipv4, probe
+from domain_guard.checks.headers import check_headers, collect_headers
 
 class HostedProbeTests(unittest.TestCase):
     def test_public_ipv4_only(self):
@@ -20,6 +21,12 @@ class HostedProbeTests(unittest.TestCase):
         for raw in (b"HTTP/1.1 100 Continue\r\n\r\n", b"HTTP/1.1 200 OK\r\nBroken\r\n\r\n", b"HTTP/1.1 200 OK\r\nX-Test: value\r\n continued\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: \x00\r\n\r\n", b"x" * (MAX_HEADERS + 1)):
             with self.subTest(raw=raw[:60]), self.assertRaises(ValueError):
                 parse_response(raw)
+
+    def test_quoted_hsts_observed_in_head_response(self):
+        _, headers = parse_response(b'HTTP/1.1 200 OK\r\nStrict-Transport-Security: max-age="31536000"\r\n\r\n')
+        result = check_headers(collect_headers(headers))
+        hsts = next(item for item in result["findings"] if item["name"] == "Strict-Transport-Security")
+        self.assertEqual(hsts["status"], "pass")
 
     def test_read_only_headers(self):
         class Stream:

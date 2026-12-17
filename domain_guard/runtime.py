@@ -1,7 +1,7 @@
 import re
 from importlib.metadata import PackageNotFoundError, version
 
-MINIMUMS = {"dnspython": (2, 9, 2), "urllib3": (2, 8, 0)}
+MINIMUMS = {"dnspython": (2, 9, 2), "urllib3": (2, 8, 1)}
 
 class RuntimeNotReady(RuntimeError):
     pass
