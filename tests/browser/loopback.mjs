@@ -11,8 +11,8 @@ const profile = await mkdtemp(join(tmpdir(), "domainguard-browser-"));
 let browser;
 let socket;
 
-async function waitFor(description, check) {
-    const deadline = Date.now() + 8000;
+async function waitFor(description, check, timeoutMs = 8000) {
+    const deadline = Date.now() + timeoutMs;
     do {
         const result = await check();
         if(result) return result;
@@ -27,13 +27,34 @@ async function readIfPresent(path) {
 }
 
 try {
-    browser = spawn(browserPath, [
+    const flags = [
         "--headless", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
         "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-        "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"
-    ], {stdio: "ignore", windowsHide: true});
+        "--remote-debugging-port=0", `--user-data-dir=${profile}`
+    ];
+    // GitHub-hosted runners may not permit Chrome's process sandbox or shared-memory setup.
+    // Restrict these flags to CI; keep the browser sandbox enabled for local runs.
+    if(process.env.GITHUB_ACTIONS === "true") flags.push("--no-sandbox", "--disable-dev-shm-usage");
+    flags.push("about:blank");
+    browser = spawn(browserPath, flags, {stdio: ["ignore", "ignore", "pipe"], windowsHide: true});
+    let browserErrors = "";
+    browser.stderr.setEncoding("utf8");
+    browser.stderr.on("data", chunk => {
+        browserErrors = (browserErrors + chunk).slice(-8192);
+    });
     await once(browser, "spawn");
-    const [port] = (await waitFor("browser debugger", () => readIfPresent(join(profile, "DevToolsActivePort")))).split("\n");
+    let debuggerPort;
+    try {
+        debuggerPort = await waitFor("browser debugger", async () => {
+            if(browser.exitCode !== null || browser.signalCode !== null) {
+                throw new Error(`Chrome exited before debugger startup (code=${browser.exitCode}, signal=${browser.signalCode}).\n${browserErrors}`);
+            }
+            return readIfPresent(join(profile, "DevToolsActivePort"));
+        }, 15000);
+    } catch(error) {
+        throw new Error(`${error.message}\nChrome stderr:\n${browserErrors || "(no stderr captured)"}`, {cause: error});
+    }
+    const [port] = debuggerPort.split("\n");
     const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     socket = new WebSocket(tabs.find(tab => tab.type === "page").webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
