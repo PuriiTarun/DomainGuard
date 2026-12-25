@@ -6,7 +6,7 @@ on:
   push:
     branches: [main, security/ci-hardening-20261205]
   schedule:
-    - cron: '43 4 * * 1'
+    - cron: '43 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -16,6 +16,9 @@ jobs:
   verification:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,3 +62,25 @@ jobs:
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
           "$(go env GOPATH)/bin/actionlint"
+      - name: Close resolved CI incident
+        if: success() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue list --state open --json number,title --limit 100 --jq '.[] | select(.title=="[automation] DomainGuard verification failed") | .number' |
+          while read -r issue; do
+            gh issue close "$issue" --comment "The full verification workflow is passing again."
+          done
+      - name: Open or update CI incident on failure
+        if: failure() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="[automation] DomainGuard verification failed"
+          existing=$(gh issue list --state open --json number,title --limit 100 --jq '.[] | select(.title=="[automation] DomainGuard verification failed") | .number' | head -1)
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "Verification still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "Daily full test/security verification failed. Investigate before merging more changes: $RUN_URL"
+          fi
