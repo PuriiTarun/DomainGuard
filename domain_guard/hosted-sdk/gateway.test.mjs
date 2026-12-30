@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonicalDomain, publicIPv4, runPilot } from "./gateway.mjs";
 import { lookupApproved } from "./resolve.mjs";
+import { createPreviewSandbox } from "../static/hosted-backend/preview-sandbox.mjs";
 
 function fixture(overrides = {}) {
     const events = [];
@@ -40,14 +41,23 @@ test("a DNS change after screening does not change the pinned policy or worker d
         });
     };
     const create = f.deps.createSandbox;
+    const budget = {url: "https://test.upstash.io", token: "budget-only-test-token"};
+    f.sandbox.currentSession = () => ({sessionId: "fixture"});
+    f.sandbox.stop = async () => {
+        f.events.push("stop");
+        return {id: "fixture", status: "stopped"};
+    };
     f.deps.createSandbox = options => {
         // Only the initial answer should influence the firewall and worker assertions in fixture().
         answer = "192.0.2.1";
-        return create(options);
+        return createPreviewSandbox(options, budget, create, async (_, init) => {
+            f.events.push(JSON.parse(init.body)[5]);
+            return Response.json({result: 1});
+        });
     };
     assert.deepEqual(await runPilot(f.domain, f.deps), f.data);
     assert.deepEqual(questions, [{name: "example.com.", type: 1}, {name: "example.com.", type: 28}]);
-    assert.deepEqual(f.events, ["authorize", "reserve", "lookup", "create", "write", "run", "stop"]);
+    assert.deepEqual(f.events, ["authorize", "reserve", "lookup", "acquire", "create", "write", "run", "stop", "release"]);
 });
 
 test("a worker file write failure stops the Sandbox before any command runs", async () => {

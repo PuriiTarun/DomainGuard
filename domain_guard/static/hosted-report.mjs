@@ -1,13 +1,13 @@
 import { normalizeDomain } from "./input.mjs";
 
-const PILOT_DOMAIN = "domainguard-check.vercel.app";
+export const PUBLIC_HOST = "domainguard-check.vercel.app";
 const CHECKS = ["https", "tls", "headers", "redirects"];
 const STATES = new Set(["pass", "fail", "info", "warning", "unavailable", "incomplete"]);
 
 export function canRequestHosted(domain, site) {
-    if(site.protocol !== "https:" || !normalizeDomain(domain)) return false;
-    if(site.hostname === PILOT_DOMAIN) return true;
-    return domain === PILOT_DOMAIN && site.hostname.endsWith(".vercel.app");
+    if(site.protocol !== "https:" || !site.hostname.endsWith(".vercel.app")) return false;
+    if(domain === null) return site.hostname !== PUBLIC_HOST;
+    return Boolean(normalizeDomain(domain));
 }
 
 export function mergeHosted(dns, probe) {
@@ -43,6 +43,14 @@ export async function requestHosted(domain, signal, request = fetch) {
     if(capability.status !== 204 || capability.headers.get("X-DomainGuard-Hosted") !== "enabled") {
         if(capability.body) await capability.body.cancel().catch(() => {});
         throw new Error("Hosted website checks unavailable");
+    }
+    if(globalThis.location?.hostname !== PUBLIC_HOST) {
+        const pilot = capability.headers.get("X-DomainGuard-Pilot");
+        if(!pilot || normalizeDomain(pilot) !== pilot || (domain !== null && domain !== pilot)) {
+            throw new Error("Pilot domain unavailable");
+        }
+        // The standalone pilot button supplies no visitor input.
+        domain = pilot;
     }
     const response = await request("/api/hosted-pilot", {
         ...transport,
