@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { demoReport } from "../domain_guard/static/demo.mjs";
-import { normalizeDomain } from "../domain_guard/static/input.mjs";
+import { normalizeDomain, normalizeScanInput } from "../domain_guard/static/input.mjs";
 import { describeReport, renderReport } from "../domain_guard/static/render.mjs";
 
 test("domain input accepts only the documented ASCII hostname shape", () => {
@@ -9,6 +9,40 @@ test("domain input accepts only the documented ASCII hostname shape", () => {
     for(const value of ["", "localhost", "http://example.com", "example.com:443", "127.0.0.1", "example.com/", "éxample.com", "xn--bcher-kva.example", "example.com\x1b[31m", "example.com."]) {
         assert.equal(normalizeDomain(value), null, value);
     }
+});
+
+test("website input extracts the hostname from HTTP and HTTPS URLs", () => {
+    const cases = [
+        ["google.com", "google.com"],
+        ["https://google.com", "google.com"],
+        ["http://google.com", "google.com"],
+        ["https://www.google.com/search?q=test", "www.google.com"],
+        ["  HTTPS://WWW.GOOGLE.COM:8443/@user?q=a%20b#results  ", "www.google.com"],
+        ["  WWW.GOOGLE.COM  ", "www.google.com"],
+    ];
+    for(const [input, hostname] of cases) assert.equal(normalizeScanInput(input), hostname, input);
+});
+
+test("website input rejects invalid, ambiguous, and disallowed URLs", () => {
+    const longestHostname = [...Array(3).fill("a".repeat(63)), "b".repeat(57), "com"].join(".");
+    const longPrefix = "https://google.com/";
+    const invalid = [
+        "ftp://google.com", "javascript:google.com", "//google.com", "google.com/search",
+        "https:google.com", "https:/google.com", "https:///google.com", "https://", "https://?q=google.com",
+        "https://google.com:", "https://google.com:65536", "https://google.com:bad",
+        "https://google.com\\search", "https://google.com/a b", "https://google.com/?q=%bad%",
+        "https://user:pass@google.com", "https://@google.com", "https://google.com@other.com",
+        "https://%67oogle.com", "https://127.0.0.1", "http://[::1]", "https://0x7f000001", "https://8.8.8.8",
+        "https://localhost", "https://service.internal", "https://service.home.arpa", "https://google.com.",
+        "https://éxample.com", "https://xn--bcher-kva.com", "https://google.com/café",
+        "https://google.com/path\n", "\tgoogle.com", "\u00a0google.com",
+        `https://${"a".repeat(64)}.com`, `https://${longestHostname}m`,
+        longPrefix + "a".repeat(513 - longPrefix.length),
+    ];
+    for(const input of invalid) assert.equal(normalizeScanInput(input), null, input);
+    assert.equal(normalizeScanInput(`https://${longestHostname}/path`), longestHostname);
+    assert.equal(normalizeScanInput(longPrefix + "a".repeat(512 - longPrefix.length)), "google.com");
+    assert.equal(normalizeScanInput(null), null);
 });
 
 test("report description distinguishes absent, failed, and verified checks", () => {

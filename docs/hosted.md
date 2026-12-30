@@ -4,7 +4,7 @@ Production always supports browser-side DNS and email observations. A separate, 
 
 ## What the hosted website probe does
 
-- The browser explicitly submits a validated ASCII hostname; no URLs, IP literals, or special-use suffixes are accepted.
+- On submit, the browser accepts a domain or a full HTTP or HTTPS URL and sends only the validated ASCII hostname. IP literals and special-use suffixes are rejected.
 - DNS and email lookups go directly to Google Public DNS from the visitor's browser.
 - For admitted website checks, the Vercel function re-validates the hostname, resolves both A and AAAA records through the fixed public resolver, refuses all responses containing a non-public or malformed address, and selects one public IPv4.
 - The function atomically reserves one scan using a restricted Upstash Redis credential. A single counter limits the entire hosted service to **10 scans per UTC day, 100 per UTC month, and one admission per 35 seconds**, including failed scans. This is a global limit, not a per-user allowance; users may encounter exhausted capacity.
