@@ -9,15 +9,35 @@ const domain = "domainguard-check.vercel.app";
 const dns = {domain, scope: "dns-email", status: "complete", records: {A: {status: "found", values: ["1.1.1.1"]}}, checks: {https: {status: "skipped"}, tls: {status: "skipped"}, headers: {status: "skipped"}, redirects: {status: "skipped"}}, spf: {status: "missing"}};
 const probe = {domain, schema_version: 1, scope: "hosted-web-probe", status: "complete", addresses: ["1.1.1.1"], checks: {https: {status: "pass", status_code: 200}, tls: {status: "pass", expires: "2027-01-01", days_remaining: 40}, headers: {status: "warning", findings: [{name: "X-Content-Type-Options", status: "warning", message: "Missing"}]}, redirects: {status: "info"}}, records: {}};
 
-const readyResponse = () => new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
+const readyResponse = () => new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled", "X-DomainGuard-Pilot": domain}});
 
-test("public site accepts valid hosted domains while preview remains pilot-only", () => {
+test("only HTTPS Vercel sites check capability and the input-free button requires Preview", () => {
     assert.equal(canRequestHosted(domain, {protocol: "https:", hostname: "preview-123.vercel.app"}), true);
     assert.equal(canRequestHosted(domain, {protocol: "https:", hostname: domain}), true);
     assert.equal(canRequestHosted("owner-approved.org", {protocol: "https:", hostname: domain}), true);
-    assert.equal(canRequestHosted("other.example.com", {protocol: "https:", hostname: "preview-123.vercel.app"}), false);
+    assert.equal(canRequestHosted(null, {protocol: "https:", hostname: domain}), false);
+    assert.equal(canRequestHosted(null, {protocol: "https:", hostname: "preview-123.vercel.app"}), true);
+    assert.equal(canRequestHosted(domain, {protocol: "https:", hostname: "other.example.com"}), false);
     assert.equal(canRequestHosted("localhost", {protocol: "https:", hostname: "preview-123.vercel.app"}), false);
     assert.equal(canRequestHosted(domain, {protocol: "http:", hostname: "preview-123.vercel.app"}), false);
+});
+
+test("the standalone pilot posts only the canonical hostname returned by Preview", async () => {
+    const posts = [];
+    for(const pilot of [null, "*.example.com", "a.example.com,b.example.com", "fixture.example.com"]) {
+        const run = requestHosted(null, new AbortController().signal, async (_, options) => {
+            if(options.method === "GET") {
+                const headers = new Headers({"X-DomainGuard-Hosted": "enabled"});
+                if(pilot) headers.set("X-DomainGuard-Pilot", pilot);
+                return new Response(null, {status: 204, headers});
+            }
+            posts.push(JSON.parse(options.body));
+            return Response.json({...probe, domain: pilot});
+        });
+        if(pilot === "fixture.example.com") await run;
+        else await assert.rejects(run, /unavailable/);
+    }
+    assert.deepEqual(posts, [{domain: "fixture.example.com"}]);
 });
 
 test("same-domain hosted observations merge with DNS and retain export provenance", () => {

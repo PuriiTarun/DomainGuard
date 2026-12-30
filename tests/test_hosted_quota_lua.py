@@ -12,6 +12,8 @@ MAX_STATE_BYTES = int(SOURCE.split("export const MAX_STATE_BYTES = ", 1)[1].spli
 SCRIPT = SOURCE.split("export const RESERVE = `", 1)[1].split("`;", 1)[0].replace(
     "${MAX_STATE_BYTES}", str(MAX_STATE_BYTES)
 )
+BUDGET_SOURCE = (Path(__file__).parents[1] / "domain_guard/static/hosted-backend/preview-sandbox.mjs").read_text()
+BUDGET_SCRIPT = BUDGET_SOURCE.split("const TRANSITION = `", 1)[1].split("`;", 1)[0]
 UTC = timezone.utc
 TAG = "a" * 32
 
@@ -21,7 +23,22 @@ class Quota:
         self.lua = LuaRuntime()
         self.lua.execute("""
             state = nil
+            owner = "idle"
             function redis_call(command, key, value, condition)
+                if command == 'PTTL' and key == 'budget' then return budget and -1 or -2 end
+                if command == 'PTTL' and key == 'lease' then return owner and lease_ttl or -2 end
+                if key == 'lease' and value == 'owner' then
+                    if command == 'HGET' then return owner end
+                    if command == 'HSET' then owner = condition return 0 end
+                end
+                if key == 'budget' then
+                    if command == 'GET' then return budget end
+                    if command == 'DECR' then
+                        budget = tostring(tonumber(budget) - 1)
+                        return tonumber(budget)
+                    end
+                    error('unexpected budget operation')
+                end
                 if command == 'GET' and key == 'quota' then return state end
                 if command == 'TIME' then return {tostring(now), '0'} end
                 if command == 'SET' and key == 'quota' and condition == 'XX' and state ~= nil then
@@ -34,8 +51,15 @@ class Quota:
         """)
         self.globals = self.lua.globals()
         self.globals.state = state
+        self.globals.lease_ttl = -1
         self.reserve = self.lua.eval("function(KEYS,ARGV) " + SCRIPT + " end")
         self.lock = Lock()
+
+    def transition(self, action, attempt):
+        with self.lock:
+            execute = self.lua.eval("function(KEYS, ARGV) " + BUDGET_SCRIPT + " end")
+            keys = self.lua.table_from(["budget", "lease"])
+            return execute(keys, self.lua.table_from([action, attempt]))
 
     def admit(self, day, slot=0, network=None, tag=TAG, *, skew=0):
         now = int(day.timestamp()) + slot * 35
@@ -49,6 +73,55 @@ class Quota:
             self.globals.now = now
             return self.reserve(self.lua.table_from(["quota"]), self.lua.table_from(args))
 
+
+def test_staging_budget_survives_script_reload_and_concurrent_attempts():
+    quota = Quota()
+    quota.globals.budget = "4"
+
+    with ThreadPoolExecutor(max_workers=8) as callers:
+        for batch in range(4):
+            attempts = [f"{batch * 16 + i:032x}" for i in range(16)]
+            results = list(callers.map(lambda attempt: quota.transition("acquire", attempt), attempts))
+            assert sum(results) == 1
+            winner = attempts[results.index(1)]
+            assert quota.globals.owner == winner
+            assert quota.globals.budget == str(3 - batch)
+            assert quota.transition("release", winner) == 1
+            assert quota.transition("release", winner) == 0
+    assert quota.transition("acquire", TAG) == 0
+    assert quota.globals.budget == "0"
+    assert quota.globals.state == "v1:0:0:0:0:0"
+
+@pytest.mark.parametrize("state", [None, "", "0", "-1", "5", "04", "1.0", "2\n", " 3", "bad"])
+def test_invalid_staging_budget_never_changes(state):
+    quota = Quota()
+    quota.globals.budget = state
+    assert quota.transition("acquire", TAG) == 0
+    assert quota.globals.owner == "idle"
+    assert quota.globals.budget == state
+
+def test_stale_release_cannot_unlock_a_new_owner_or_refund_an_attempt():
+    quota = Quota()
+    quota.globals.budget = "4"
+    other = "b" * 32
+    assert quota.transition("acquire", TAG) == 1
+    assert quota.transition("release", TAG) == 1
+    assert quota.transition("acquire", other) == 1
+    assert quota.transition("release", TAG) == 0
+    assert quota.transition("acquire", TAG) == 0
+    assert quota.globals.owner == other
+    assert quota.globals.budget == "2"
+
+@pytest.mark.parametrize("owner,ttl", [(None, -2), ("idle", 1000), (TAG, 0), ("corrupt", -1)])
+def test_missing_expiring_or_invalid_lease_fails_closed(owner, ttl):
+    quota = Quota()
+    quota.globals.budget = "3"
+    quota.globals.owner = owner
+    quota.globals.lease_ttl = ttl
+    assert quota.transition("release", TAG) == 0
+    assert quota.transition("acquire", TAG) == 0
+    assert quota.globals.owner == owner
+    assert quota.globals.budget == "3"
 
 def test_concurrent_reservations_and_global_cooldown():
     quota = Quota()

@@ -151,13 +151,13 @@ test("hosted browser DNS mode submits to resolver only on explicit action", asyn
 test("protected preview merges its allowed-domain hosted probe with DNS observations", async () => {
     const get = fixture();
     const originalFetch = globalThis.fetch;
-    const domain = "domainguard-check.vercel.app";
+    const domain = "fixture.example.com";
     globalThis.location = {protocol: "https:", hostname: "preview-123.vercel.app"};
     const requests = [];
     globalThis.fetch = async (url, options) => {
         requests.push(url);
         if(url === "/api/hosted-pilot") {
-            if(options.method === "GET") return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
+            if(options.method === "GET") return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled", "X-DomainGuard-Pilot": domain}});
             assert.deepEqual(JSON.parse(options.body), {domain});
             return new Response(JSON.stringify({domain, scope: "hosted-web-probe", schema_version: 1, status: "complete", addresses: ["1.1.1.1"], records: {}, checks: {https: {status: "pass", status_code: 200}, tls: {status: "pass", days_remaining: 40}, headers: {status: "info"}, redirects: {status: "info"}}}));
         }
@@ -189,7 +189,7 @@ for(const failureStage of ["GET", "POST"]) {
             if(url === "/api/hosted-pilot") {
                 hostedMethods.push(options.method);
                 if(options.method === "GET" && failureStage === "POST") {
-                    return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
+                    return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled", "X-DomainGuard-Pilot": domain}});
                 }
                 return new Response("", {status: 503});
             }
@@ -221,8 +221,12 @@ test("another domain in protected preview receives DNS-only results", async () =
     const originalFetch = globalThis.fetch;
     globalThis.location = {protocol: "https:", hostname: "preview-789.vercel.app"};
     let dnsRequests = 0;
-    globalThis.fetch = async url => {
-        if(url === "/api/hosted-pilot") throw new Error("Unauthorized hosted request");
+    const hostedRequests = [];
+    globalThis.fetch = async (url, options) => {
+        if(url === "/api/hosted-pilot") {
+            hostedRequests.push([options.method, options.body]);
+            return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled", "X-DomainGuard-Pilot": "fixture.example.com"}});
+        }
         dnsRequests++;
         const target = new URL(url);
         return new Response(JSON.stringify({Status: 0, TC: false, Question: [{name: target.searchParams.get("name") + ".", type: Number(target.searchParams.get("type"))}]}));
@@ -232,6 +236,7 @@ test("another domain in protected preview receives DNS-only results", async () =
         await ready;
         get("domain").value = "other.example.com";
         await get("scan-form").handlers.submit({preventDefault() {}});
+        assert.deepEqual(hostedRequests, [["GET", undefined]]);
         assert.equal(dnsRequests, 10);
         assert.equal(get("result-kind").textContent, "Live DNS and email observations");
         assert.match(get("scan-status").textContent, /Website checks were unavailable or not attempted/);
