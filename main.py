@@ -66,20 +66,27 @@ def main():
         parser.exit(1, "Scan deadline exceeded; no complete result available.\n")
     except (OSError, ValueError):
         parser.exit(1, "Scan could not be completed.\n")
+    exit_code = {"complete": 0, "incomplete": 1, "rejected": 2}[result["status"]]
     if(args.json):
         print(json.dumps(result, ensure_ascii=True, allow_nan=False))
-        if(result["status"] != "complete"):
-            raise SystemExit(2 if result["status"] == "rejected" else 1)
-        return
-    if(not result["addresses"]):
-        parser.error(safe_text(result["checks"]["address"]["message"]))
-    print("\n=== DomainGuard ===")
-    print(f"Target: {domain}")
-    for key, name in (("https", "HTTPS"), ("tls", "TLS"), ("headers", "HTTP security headers"), ("redirects", "Redirects"), ("output", "Output budget")):
-        if(key in result["checks"]):
-            show_check(name, result["checks"][key])
-    show_records(result)
-    print(f"\nAssessment: {safe_text(result['status'])}")
+    elif(not result["addresses"]):
+        message = safe_text(result["checks"]["address"]["message"])
+        try:
+            parser.error(message)
+        except SystemExit as error:
+            if(exit_code == 1 and error.code == 2):
+                raise SystemExit(1) from None
+            raise
+    else:
+        print("\n=== DomainGuard ===")
+        print(f"Target: {domain}")
+        for key, name in (("https", "HTTPS"), ("tls", "TLS"), ("headers", "HTTP security headers"), ("redirects", "Redirects"), ("output", "Output budget")):
+            if(key in result["checks"]):
+                show_check(name, result["checks"][key])
+        show_records(result)
+        print(f"\nAssessment: {safe_text(result['status'])}")
+    if(exit_code):
+        raise SystemExit(exit_code)
 
 if(__name__ == "__main__"):
     main()

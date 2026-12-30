@@ -56,7 +56,9 @@ Enter an ASCII hostname, not a URL, IP address or port. Uppercase and surroundin
 
 Both CLI entry points use a supervised scan process with a 25-second wall-clock limit. Live scanning refuses to start with missing or unsupported runtime dependency versions.
 
-| JSON exit code | Meaning |
+The same exit codes apply to text and JSON output.
+
+| Exit code | Meaning |
 | --- | --- |
 | 0 | Completed assessment; negative findings may still be present |
 | 1 | Incomplete or failed assessment |
