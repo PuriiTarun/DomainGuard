@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonicalDomain, publicIPv4, runPilot } from "./gateway.mjs";
+import { lookupApproved } from "./resolve.mjs";
 
 function fixture(overrides = {}) {
     const events = [];
@@ -23,8 +24,41 @@ test("authorization and quota failure prevent resource creation",async()=>{
 test("screening failure consumes reservation but never creates a sandbox",async()=>{
     const f=fixture({lookupApproved:async()=>"127.0.0.1"});await assert.rejects(runPilot(f.domain,f.deps),{status:422});assert.deepEqual(f.events,["authorize","reserve"]);
 });
-test("authorized and reserved scan uses pinned policy and stops",async()=>{
-    const f=fixture();assert.deepEqual(await runPilot(f.domain,f.deps),f.data);assert.deepEqual(f.events,["authorize","reserve","lookup","create","write","run","stop"]);
+test("a DNS change after screening does not change the pinned policy or worker destination", async () => {
+    const f = fixture();
+    const questions = [];
+    let answer = f.data.addresses[0];
+    f.deps.lookupApproved = domain => {
+        f.events.push("lookup");
+        return lookupApproved(domain, async url => {
+            const query = new URL(url);
+            const name = query.searchParams.get("name") + ".";
+            const type = Number(query.searchParams.get("type"));
+            questions.push({name, type});
+            const records = type === 1 ? [{name, type, data: answer}] : [];
+            return Response.json({Status: 0, TC: false, Question: [{name, type}], Answer: records});
+        });
+    };
+    const create = f.deps.createSandbox;
+    f.deps.createSandbox = options => {
+        // Only the initial answer should influence the firewall and worker assertions in fixture().
+        answer = "192.0.2.1";
+        return create(options);
+    };
+    assert.deepEqual(await runPilot(f.domain, f.deps), f.data);
+    assert.deepEqual(questions, [{name: "example.com.", type: 1}, {name: "example.com.", type: 28}]);
+    assert.deepEqual(f.events, ["authorize", "reserve", "lookup", "create", "write", "run", "stop"]);
+});
+
+test("a worker file write failure stops the Sandbox before any command runs", async () => {
+    const f = fixture();
+    const failure = new Error("worker files unavailable");
+    f.sandbox.writeFiles = async () => {
+        f.events.push("write");
+        throw failure;
+    };
+    await assert.rejects(runPilot(f.domain, f.deps), error => error === failure);
+    assert.deepEqual(f.events, ["authorize", "reserve", "lookup", "create", "write", "stop"]);
 });
 test("worker error and malformed results stop the sandbox",async()=>{
     for(const result of [{exitCode:1,stdout:async()=>""},{exitCode:0,stdout:async()=>JSON.stringify({domain:"other.com"})},{exitCode:0,stdout:async()=>"x".repeat(16385)}]){

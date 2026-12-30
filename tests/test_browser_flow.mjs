@@ -177,31 +177,44 @@ test("protected preview merges its allowed-domain hosted probe with DNS observat
     } finally { globalThis.fetch = originalFetch; restore(); }
 });
 
-test("denied hosted pilot keeps DNS-only result and skipped website checks", async () => {
-    const get = fixture();
-    const originalFetch = globalThis.fetch;
-    const domain = "domainguard-check.vercel.app";
-    globalThis.location = {protocol: "https:", hostname: "preview-456.vercel.app"};
-    const hostedMethods = [];
-    globalThis.fetch = async (url, options) => {
-        if(url === "/api/hosted-pilot") {
-            hostedMethods.push(options.method);
-            return new Response("", {status: 503});
-        }
-        const target = new URL(url);
-        return new Response(JSON.stringify({Status: 0, TC: false, Question: [{name: target.searchParams.get("name") + ".", type: Number(target.searchParams.get("type"))}]}));
-    };
-    try {
-        const {ready} = await import("../domain_guard/static/app.mjs?hosted-pilot-denied-test");
-        await ready;
-        get("domain").value = domain;
-        await get("scan-form").handlers.submit({preventDefault() {}});
-        assert.deepEqual(hostedMethods, ["GET"]);
-        assert.equal(get("result-kind").textContent, "Live DNS and email observations");
-        assert.match(get("result-subtitle").textContent, /were not assessed/);
-        assert.match(get("scan-status").textContent, /Website checks were unavailable or not attempted/);
-    } finally { globalThis.fetch = originalFetch; restore(); }
-});
+for(const failureStage of ["GET", "POST"]) {
+    test(`hosted ${failureStage} failure keeps the DNS report and skipped website checks`, async () => {
+        const get = fixture();
+        const originalFetch = globalThis.fetch;
+        const domain = "domainguard-check.vercel.app";
+        const address = "192.0.2.10";
+        globalThis.location = {protocol: "https:", hostname: "preview-456.vercel.app"};
+        const hostedMethods = [];
+        globalThis.fetch = async (url, options) => {
+            if(url === "/api/hosted-pilot") {
+                hostedMethods.push(options.method);
+                if(options.method === "GET" && failureStage === "POST") {
+                    return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
+                }
+                return new Response("", {status: 503});
+            }
+            const target = new URL(url);
+            const name = target.searchParams.get("name") + ".";
+            const type = Number(target.searchParams.get("type"));
+            const answers = type === 1 ? [{name, type, data: address}] : [];
+            return Response.json({Status: 0, TC: false, Question: [{name, type}], Answer: answers});
+        };
+        try {
+            const {ready} = await import(`../domain_guard/static/app.mjs?hosted-pilot-denied-${failureStage}`);
+            await ready;
+            get("domain").value = domain;
+            await get("scan-form").handlers.submit({preventDefault() {}});
+            assert.deepEqual(hostedMethods, failureStage === "GET" ? ["GET"] : ["GET", "POST"]);
+            assert.equal(get("result-kind").textContent, "Live DNS and email observations");
+            const dnsGroup = get("result-groups").children.find(group => group.children[0].textContent === "DNS records");
+            const ipv4 = dnsGroup.children.find(row => row.children[0]?.textContent === "IPv4 addresses (A)");
+            const details = ipv4.children[1].children.find(element => element.className === "technical");
+            assert.equal(details.children[1].children[0].textContent, address);
+            assert.match(get("result-subtitle").textContent, /were not assessed/);
+            assert.match(get("scan-status").textContent, /Website checks were unavailable or not attempted/);
+        } finally { globalThis.fetch = originalFetch; restore(); }
+    });
+}
 
 test("another domain in protected preview receives DNS-only results", async () => {
     const get = fixture();
