@@ -76,8 +76,9 @@ test("local workflow submits a normalized hostname and uses private bearer acces
         const {ready} = await import("../domain_guard/static/app.mjs?local-test");
         await ready;
         assert.equal(get("scan-button").disabled, false);
-        get("domain").value = " EXAMPLE.COM ";
+        get("domain").value = " HTTP://EXAMPLE.COM/path?local=1#fragment ";
         await get("scan-form").handlers.submit({preventDefault() {}});
+        assert.equal(get("domain").value, "example.com");
         assert.deepEqual(requests.map(item => item.url), ["/api/capabilities", "/api/scans", "/api/scans/test-id"]);
         assert.deepEqual(JSON.parse(requests[1].options.body), {domain: "example.com"});
         assert.equal(requests[2].options.headers.Authorization, "Bearer test-token");
@@ -118,9 +119,23 @@ test("hosted browser DNS mode submits to resolver only on explicit action", asyn
         assert.equal(get("scan-button").disabled, false);
         assert.equal(get("resolver-notice").hidden, false);
         assert.equal(requests.length, 0);
-        get("domain").value = "example.com";
+        get("domain").value = "https://user@example.com/";
         await get("scan-form").handlers.submit({preventDefault() {}});
+        assert.match(get("domain-error").textContent, /domain or a full HTTP or HTTPS URL/);
+        assert.equal(requests.length, 0);
+        const pasted = "  https://EXAMPLE.COM/search?q=keep-private#fragment  ";
+        get("domain").value = pasted;
+        get("domain").handlers.input();
+        assert.equal(get("domain").value, pasted);
+        assert.equal(requests.length, 0);
+        await get("scan-form").handlers.submit({preventDefault() {}});
+        assert.equal(get("domain").value, "example.com");
+        assert.equal(get("domain-error").textContent, "");
         assert.equal(requests.length, 10);
+        const queriedNames = requests.map(({url}) => new URL(url).searchParams.get("name"));
+        assert.deepEqual([...new Set(queriedNames)].sort(), [
+            "_dmarc.example.com", "_mta-sts.example.com", "_smtp._tls.example.com", "example.com",
+        ]);
         assert.equal(get("result-kind").textContent, "Live DNS and email observations");
         assert.match(get("result-subtitle").textContent, /were not assessed/);
         assert.match(get("report-brief-text").textContent, /4 checks were outside the assessment scope/);

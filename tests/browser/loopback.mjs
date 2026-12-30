@@ -129,9 +129,10 @@ try {
 
     await click("demo-button");
     assert.match(await evaluate('document.getElementById("result-kind").textContent'), /Example report/);
-    await submit("example.com");
+    await submit(" HTTPS://EXAMPLE.COM/search?q=test#section ");
     await waitFor("rendered scan", () => evaluate(
         'document.getElementById("result-kind").textContent === "Local scan result" && document.getElementById("results-title").textContent === "example.com"'));
+    assert.equal(await evaluate('document.getElementById("domain").value'), "example.com");
     const reportResponse = responses.find(response => response.status === 200 && response.url.includes("/api/scans/"));
     assert.ok(reportResponse, "Browser did not retrieve the token-protected result");
     assert.equal(await evaluate(`fetch(${JSON.stringify(reportResponse.url)}).then(response => response.status)`), 404);

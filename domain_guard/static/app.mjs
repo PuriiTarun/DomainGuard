@@ -1,5 +1,5 @@
 import { demoReport } from "./demo.mjs";
-import { normalizeDomain } from "./input.mjs";
+import { normalizeScanInput } from "./input.mjs";
 import { renderReport } from "./render.mjs";
 import { exportReport } from "./report.mjs";
 import { actionDocument, reportFilename } from "./action-plan.mjs";
@@ -11,6 +11,7 @@ const error = document.getElementById("domain-error");
 const status = document.getElementById("scan-status");
 const submit = document.getElementById("scan-button");
 const mode = document.getElementById("mode-label");
+const domainInputError = "Enter a public domain or a full HTTP or HTTPS URL. IP addresses are not accepted.";
 let active = null;
 let lastReport = null;
 let selectedFilter = "all";
@@ -72,7 +73,7 @@ function showReport(data, synthetic) {
 function messageFor(response, data) {
     if(response.status === 429) return "Scan limit reached. Please try again later.";
     if(response.status === 503) return "The local scan service is at capacity or disabled.";
-    if(response.status === 400) return typeof data.error === "string" ? data.error : "Enter a valid domain name.";
+    if(response.status === 400) return typeof data.error === "string" ? data.error : domainInputError;
     return "The scan could not be completed. Please try again.";
 }
 
@@ -143,8 +144,13 @@ async function runScan(event) {
     event.preventDefault();
     if(!liveEnabled || active) return;
     error.textContent = "";
-    const domain = normalizeDomain(input.value);
-    if(!domain) { error.textContent = "Enter a domain name such as example.com. URLs and IP addresses are not accepted."; input.focus(); return; }
+    const domain = normalizeScanInput(input.value);
+    if(!domain) {
+        error.textContent = domainInputError;
+        input.focus();
+        return;
+    }
+    input.value = domain;
     if(publicDns) { await runPublicDns(domain); return; }
     active = new AbortController();
     const timer = setTimeout(() => { void cancelScan(); status.textContent = "Scan timed out."; }, 135000);
