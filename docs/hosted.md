@@ -31,6 +31,8 @@ The credential may access only `domainguard:scan-quota:v1` and Redis `TIME`, `GE
 
 ## Privacy and permissions
 
+[Optional usage counters and private reporting](usage-analytics.md) are disabled by default and independent of scanner admission.
+
 Only assess domains you own, administer or have permission to check. The external destination sees a limited HTTPS HEAD request from the Vercel Sandbox, the hostname via SNI and HTTP Host, and the scan's timing and user agent. Google Public DNS sees browser queries. The quota store holds aggregate and pseudonymous network counters rather than raw IPs or per-domain scan history. Platform infrastructure may retain access metadata. Read the published Privacy notice and Terms.
 
 The existing production DNS-only experience remains available even when the hosted website feature is disabled or the shared quota is exhausted.
