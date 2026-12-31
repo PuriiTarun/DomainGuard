@@ -3,3 +3,5 @@ const assets=["Geist-LICENSE.txt","Geist-Variable.woff2","action-plan.mjs","advi
 await mkdir("public",{recursive:true});
 for(const file of assets) await copyFile(file,"public/"+file);
 for(const file of ["pilot.html","pilot.mjs"]) await copyFile("hosted-backend/"+file,"public/"+file);
+
+await import("./build-usage.mjs");

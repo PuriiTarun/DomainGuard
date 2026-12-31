@@ -2,7 +2,8 @@
   "framework": null,
   "git": {
     "deploymentEnabled": {
-      "codex/domainguard-audit-remediation": false
+      "codex/domainguard-audit-remediation": false,
+      "codex/privacy-first-analytics": false
     }
   },
   "installCommand": "npm ci --ignore-scripts --no-audit --no-fund",

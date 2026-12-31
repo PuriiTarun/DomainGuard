@@ -19,6 +19,7 @@ let liveEnabled = false;
 let activeJob = null;
 let publicDns = null;
 let nextDnsCheck = 0;
+let startUsage;
 const cancel = document.getElementById("cancel-scan");
 const demo = document.getElementById("demo-button");
 
@@ -113,18 +114,27 @@ async function runPublicDns(domain) {
     status.textContent = "Checking public DNS and email records.";
     document.getElementById("results").hidden = true;
     let completed = false;
+    const count = startUsage?.();
+    let receivedDns = false;
     try {
+        count?.("dns_started");
         let report = await publicDns(domain, active.signal);
+        receivedDns = true;
         if(active.signal.aborted) return;
+        count?.(report.status === "complete" ? "dns_complete" : "dns_incomplete");
         let hosted = false;
         if(canRequestHosted(domain, location)) {
             status.textContent = "DNS complete. Checking website settings in an isolated worker.";
             try {
-                report = mergeHosted(report, await requestHosted(domain, active.signal));
+                const probe = await requestHosted(domain, active.signal, fetch, () => count?.("web_started"));
+                report = mergeHosted(report, probe);
+                if(active.signal.aborted) return;
+                count?.(probe.status === "complete" ? "web_complete" : "web_unavailable");
                 hosted = true;
             } catch(cause) {
                 if(cause?.name === "AbortError") throw cause;
                 if(active.signal.aborted) return;
+                count?.("web_unavailable");
             }
         }
         if(active.signal.aborted) return;
@@ -133,6 +143,7 @@ async function runPublicDns(domain) {
         status.textContent = hosted ? "DNS and website observations ready." : "DNS report ready. Website checks were unavailable or not attempted.";
         buttonState("done", "✓ Check again");
     } catch(error) {
+        if(!receivedDns && !active.signal.aborted && error.name !== "AbortError") count?.("dns_failed");
         if(error.name !== "AbortError") status.textContent = "The DNS check could not be completed. Try again later.";
     } finally {
         active = null; cancel.hidden = true; submit.disabled = false; demo.disabled = false; input.readOnly = false;
@@ -230,3 +241,12 @@ document.getElementById("download-plan").addEventListener("click", () => {
     if(lastReport) download(actionDocument(lastReport.report, lastReport.source === "synthetic-example"), "text/html;charset=utf-8", reportFilename(lastReport.report, "action-plan", "html"));
 });
 export const ready = loadMode();
+
+const choice = document.getElementById("usage-choice");
+if(choice && location.origin === "https://domainguard-check.vercel.app") {
+    import("./usage.mjs").then(({setupUsage}) => {
+        startUsage = setupUsage(choice);
+    }).catch(() => {
+        // An unavailable optional module leaves the opt-in hidden.
+    });
+}
