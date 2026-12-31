@@ -266,3 +266,56 @@ test("public website combines another domain with hosted worker observations", a
         assert.equal(get("scan-button").disabled,false);
     } finally {globalThis.fetch=previous;restore();}
 });
+
+async function usageFlow(t, outcome) {
+    const get = fixture();
+    t.after(restore);
+    const host = "domainguard-check.vercel.app";
+    globalThis.location = {protocol: "https:", hostname: host, origin: "https://" + host};
+    const choice = get("usage-choice");
+    choice.parentElement = {hidden: true};
+    const events = [];
+    let dns = 0;
+    let posts = 0;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        if(url === "/api/usage") {
+            events.push(options.headers["X-Usage"]);
+            throw new Error("offline");
+        }
+        if(url === "/api/hosted-pilot") {
+            if(options.method === "POST") posts++;
+            if(outcome === "website" && options.method === "GET") {
+                return new Response(null, {status: 204, headers: {"X-DomainGuard-Hosted": "enabled"}});
+            }
+            return new Response(null, {status: 404});
+        }
+        dns++;
+        if(outcome === "partial") throw new Error("resolver unavailable");
+        const params = new URL(url).searchParams;
+        const question = {name: params.get("name") + ".", type: Number(params.get("type"))};
+        return Response.json({Status: 0, TC: false, Question: [question]});
+    });
+    const {ready} = await import(`../domain_guard/static/app.mjs?usage=${outcome}`);
+    await ready;
+    await import("../domain_guard/static/usage.mjs");
+    assert.equal(choice.parentElement.hidden, false);
+    assert.deepEqual(events, []);
+    choice.checked = true;
+    choice.handlers.change();
+    get("domain").value = "private.example.com";
+    const submit = () => get("scan-form").handlers.submit({preventDefault() {}});
+    await submit();
+    await submit();
+    assert.equal(dns, 10);
+    assert.equal(posts, outcome === "website" ? 1 : 0);
+    const expected = ["views", "dns_started", outcome === "partial" ? "dns_incomplete" : "dns_complete"];
+    if(outcome === "website") expected.push("web_started");
+    expected.push("web_unavailable");
+    assert.deepEqual(events.filter(event => event !== "daily_browsers"), expected);
+    assert.equal(get("result-kind").textContent, "Live DNS and email observations");
+    assert.equal(get("scan-button").disabled, false);
+}
+
+test("telemetry outages preserve DNS when the website gate is closed", t => usageFlow(t, "disabled"));
+test("resolver errors count as incomplete, never complete", t => usageFlow(t, "partial"));
+test("only an enabled capability counts a website POST attempt", t => usageFlow(t, "website"));

@@ -26,7 +26,7 @@ export function mergeHosted(dns, probe) {
     };
 }
 
-export async function requestHosted(domain, signal, request = fetch) {
+export async function requestHosted(domain, signal, request = fetch, onStart) {
     const transport = {
         mode: "same-origin", credentials: "same-origin", cache: "no-store",
         redirect: "error", referrerPolicy: "no-referrer"
@@ -44,6 +44,7 @@ export async function requestHosted(domain, signal, request = fetch) {
         if(capability.body) await capability.body.cancel().catch(() => {});
         throw new Error("Hosted website checks unavailable");
     }
+    onStart?.();
     const response = await request("/api/hosted-pilot", {
         ...transport,
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({domain}),
