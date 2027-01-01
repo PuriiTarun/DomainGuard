@@ -65,6 +65,7 @@ try {
     let commandId = 0;
     const pending = new Map();
     const responses = [];
+    const analyticsRequests = [];
     const exceptions = [];
     const requests = new Map();
     const downloads = new Set();
@@ -88,7 +89,16 @@ try {
             downloads.add(event.params.suggestedFilename);
         } else if(event.method === "Fetch.requestPaused") {
             const {requestId, request} = event.params;
-            if(request.url.startsWith(origin) || request.url.startsWith("blob:" + origin)) {
+            if(request.url === origin + "fixture/script.js") {
+                analyticsRequests.push(request);
+                const stub = `const [command, filter] = window.testPage.vaq[0];
+                    const view = {type: "pageview", url: "https://domainguard-check.vercel.app/"};
+                    window.testViews = [command, filter({...view, private: "secret"}), filter(view)];`;
+                void command("Fetch.fulfillRequest", {
+                    requestId, responseCode: 200, body: Buffer.from(stub).toString("base64"),
+                    responseHeaders: [{name: "Content-Type", value: "text/javascript"}]
+                });
+            } else if(request.url.startsWith(origin) || request.url.startsWith("blob:" + origin)) {
                 void command("Fetch.continueRequest", {requestId});
             } else {
                 void command("Fetch.failRequest", {requestId, errorReason: "BlockedByClient"});
@@ -150,6 +160,32 @@ try {
     await click("cancel-scan");
     const cancelled = await waitFor("authenticated cancellation response", () => cancelledResponse);
     assert.equal(cancelled.status, 200);
+    // Keep the browser on loopback. Only the consent module sees a synthetic production location.
+    assert.equal(await evaluate('document.getElementById("analytics-choice").hidden && !window.va'), true);
+    await evaluate(`import("./consent.mjs").then(({offerAnalytics}) => {
+        const page = {document, location: {href: "https://domainguard-check.vercel.app/"},
+            addEventListener: window.addEventListener.bind(window)};
+        window.testPage = page;
+        page.top = page;
+        offerAnalytics(page, "/fixture/script.js");
+    })`);
+    await click("analytics-allow");
+    assert.equal(await evaluate("typeof window.testPage.vaq"), "undefined");
+    const point = await evaluate(`(() => {
+        const button = document.getElementById("analytics-allow");
+        button.scrollIntoView({block: "center", behavior: "instant"});
+        const box = button.getBoundingClientRect();
+        return {x: box.left + box.width / 2, y: box.top + box.height / 2};
+    })()`);
+    for(const type of ["mousePressed", "mouseReleased"]) {
+        await command("Input.dispatchMouseEvent", {...point, type, button: "left", clickCount: 1});
+    }
+    const views = await waitFor("synthetic analytics script", () => evaluate("window.testViews"));
+    assert.deepEqual(views, ["beforeSend", {type: "pageview", url: "https://domainguard-check.vercel.app/"}, null]);
+    assert.equal(analyticsRequests.length, 1);
+    assert.equal(analyticsRequests[0].headers.Referer, undefined);
+    await click("analytics-decline");
+    assert.match(await evaluate('document.getElementById("analytics-status").textContent'), /withdrawn/);
     assert.deepEqual(exceptions, []);
 } finally {
     if(socket) socket.close();

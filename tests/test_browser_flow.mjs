@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
+import { offerAnalytics } from "../domain_guard/static/consent.mjs";
 import { exportReport } from "../domain_guard/static/report.mjs";
 import { normalizeDomain } from "../domain_guard/static/input.mjs";
 
@@ -17,7 +18,7 @@ function fixture() {
         createElement() { return node(); },
         getElementById(id) { if(!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); }
     };
-    return id => document.getElementById(id);
+    return globalThis.document.getElementById;
 }
 
 function restore() {
@@ -266,3 +267,133 @@ test("public website combines another domain with hosted worker observations", a
         assert.equal(get("scan-button").disabled,false);
     } finally {globalThis.fetch=previous;restore();}
 });
+
+const production = "https://domainguard-check.vercel.app/";
+const view = {type: "pageview", url: production};
+
+function consentFixture(get = fixture(), href = production, referrer = "", path = "/fixture/script.js") {
+    const scripts = [];
+    const doc = globalThis.document;
+    doc.referrer = referrer;
+    doc.head = {append(script) {
+        scripts.push(script);
+        script.remove = () => { script.removed = true; };
+    }};
+    const page = {document: doc, location: {href}, addEventListener(name, fn) { this[name] = fn; }};
+    page.top = page;
+    const panel = get("analytics-choice");
+    panel.hidden = true;
+    offerAnalytics(page, path);
+    return {
+        page, panel, scripts,
+        allow: (isTrusted = true) => get("analytics-allow").handlers.click({isTrusted}),
+        decline: () => get("analytics-decline").handlers.click(),
+        send(event) {
+            const [command, filter] = page.vaq[0];
+            assert.equal(command, "beforeSend");
+            return filter(event);
+        }
+    };
+}
+
+test("analytics stays off by default and rejects other environments and unsafe inputs", t => {
+    t.after(restore);
+    const html = readFileSync(new URL("../domain_guard/static/index.html", import.meta.url), "utf8");
+    const get = fixture();
+    const page = {location: {href: production}, document: globalThis.document};
+    page.top = page;
+    page.document.referrer = "";
+    get("analytics-choice").hidden = true;
+    offerAnalytics(page);
+    assert.equal(get("analytics-choice").hidden, true);
+    assert.match(html, /id="analytics-choice"[^>]* hidden/);
+    assert.doesNotMatch(html, /script\.js|window\.va/);
+    for(const url of ["http://127.0.0.1/", "https://preview.vercel.app/", "http://domainguard-check.vercel.app/",
+        production + "private", production + "?secret", production + "#secret", production.replace(".app/", ".app.evil.test/")]) {
+        assert.equal(consentFixture(undefined, url).panel.hidden, true);
+    }
+    assert.equal(consentFixture(undefined, production, "https://example.com/private").panel.hidden, true);
+    for(const path of [null, "", "//example.com/script.js", "/../script.js", "/a/script.js?secret"]) {
+        assert.equal(consentFixture(undefined, production, "", path).panel.hidden, true);
+    }
+});
+
+test("refusal and synthetic clicks never queue analytics or insert scripts", t => {
+    t.after(restore);
+    const tab = consentFixture();
+    assert.equal(tab.panel.hidden, false);
+    tab.allow(false);
+    tab.decline();
+    tab.allow();
+    assert.deepEqual(tab.scripts, []);
+    assert.equal(tab.page.vaq, undefined);
+});
+
+test("one consent allows one canonical page view with no extra fields, independently per tab", t => {
+    t.after(restore);
+    const first = consentFixture();
+    const second = consentFixture();
+    first.allow();
+    first.allow();
+    assert.equal(first.scripts.length, 1);
+    assert.equal(first.scripts[0].src, "/fixture/script.js");
+    assert.equal(first.scripts[0].referrerPolicy, "no-referrer");
+    assert.equal(second.scripts.length, 0);
+    for(const event of [undefined, {}, {type: "event", url: production}, {...view, url: production + "?domain"},
+        {...view, url: production + "#report"}, {...view, url: "https://another.test/"}]) {
+        assert.equal(first.send(event), null);
+    }
+    assert.deepEqual(first.send({...view, domain: "private.example", results: ["sensitive"]}), view);
+    assert.equal(first.send(view), null);
+    second.allow();
+    first.decline();
+    assert.deepEqual(second.send(view), view);
+});
+
+test("navigation, page suspension and withdrawal close the gate even for a late script", t => {
+    t.after(restore);
+    const moved = consentFixture();
+    moved.page.location.href += "?private";
+    moved.allow();
+    assert.equal(moved.scripts.length, 0);
+    for(const stop of [tab => tab.decline(), tab => tab.page.pagehide(), tab => { tab.page.location.href += "#private"; }]) {
+        const tab = consentFixture();
+        tab.allow();
+        stop(tab);
+        assert.equal(tab.send(view), null);
+    }
+});
+
+for(const choice of ["decline", "withdraw", "error", "allow"]) {
+    test(`DNS checks remain independent of analytics choice: ${choice}`, async t => {
+        const get = fixture();
+        const tab = consentFixture(get);
+        globalThis.location = new URL(production);
+        const original = globalThis.fetch;
+        t.after(() => { globalThis.fetch = original; restore(); });
+        let queries = 0;
+        globalThis.fetch = async url => {
+            if(url === "/api/hosted-pilot") return new Response(null, {status: 503});
+            const target = new URL(url);
+            assert.equal(target.origin, "https://dns.google");
+            queries++;
+            const name = target.searchParams.get("name") + ".";
+            const type = Number(target.searchParams.get("type"));
+            return Response.json({Status: 0, TC: false, Question: [{name, type}]});
+        };
+        const {ready} = await import(`../domain_guard/static/app.mjs?consent-${choice}`);
+        await ready;
+        get("domain").value = "https://example.com/?private#secret";
+        if(choice === "decline") tab.decline();
+        else tab.allow();
+        const pending = get("scan-form").handlers.submit({preventDefault() {}});
+        if(choice === "withdraw") tab.decline();
+        if(choice === "error") tab.scripts[0].handlers.error();
+        await pending;
+        assert.equal(queries, 10);
+        assert.equal(get("result-kind").textContent, "Live DNS and email observations");
+        assert.equal(get("domain").value, "example.com");
+        if(choice === "decline") assert.equal(tab.scripts.length, 0);
+        else assert.deepEqual(tab.send(view), choice === "allow" ? view : null);
+    });
+}
